@@ -1,0 +1,455 @@
+from aiogram import Router, F
+from aiogram.filters import CommandStart, Command
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from html import escape
+import logging
+import re
+from api import api
+from ui import main_menu, back_menu, CATEGORY_IDS, CATEGORIES, item_keyboard, help_keyboard, language_keyboard
+from formatters import rates_text, detail_text, name_of, price_text, fa_number, change_text
+from localization import get_user_language, get_saved_user_language, set_user_language, translate
+
+router = Router()
+logger = logging.getLogger(__name__)
+
+PERSIAN_DIGITS = str.maketrans(
+    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+    "01234567890123456789",
+)
+
+ASSET_ALIASES = {
+    "usd": ("دلار آمریکا", "دلار", "us dollar", "us dollars", "dollar", "dollars", "usd"),
+    "eur": ("یورو", "euro", "euros", "eur"),
+    "gbp": ("پوند انگلیس", "پوند", "british pound", "pound", "gbp"),
+    "cad": ("دلار کانادا", "دلار کانادایی", "canadian dollar", "cad"),
+    "aud": ("دلار استرالیا", "دلار استرالیایی", "australian dollar", "aud"),
+    "cny": ("یوآن", "یوان", "yuan", "cny"),
+    "aed": ("درهم امارات", "درهم", "dirham", "aed"),
+    "try": ("لیر ترکیه", "لیر", "turkish lira", "try"),
+    "usdt": ("تتر", "tether", "usdt"),
+    "btc": ("بیت کوین", "بیتکوین", "bitcoin", "btc"),
+    "eth": ("اتریوم", "ethereum", "eth"),
+    "gold-18k": ("طلای ۱۸ عیار", "طلای 18 عیار", "طلای ۱۸", "طلای 18", "18k gold", "gold-18k"),
+    "gold-24k": ("طلای ۲۴ عیار", "طلای 24 عیار", "طلای ۲۴", "طلای 24", "24k gold", "gold-24k"),
+    "gold-mesghal": ("مثقال طلا", "mesghal gold", "gold-mesghal"),
+}
+
+PRICE_KEYWORDS = ("قیمت", "نرخ", "price", "rate", "rates")
+CONVERT_KEYWORDS = ("تبدیل", "تبدیل کن", "به تومان", "به تومن", "convert", "conversion", "exchange", "to toman", "in toman")
+TOMAN_KEYWORDS = ("تومان", "تومن", "toman", "tomans", "irt", "irr")
+
+
+def normalize_query(text: str) -> str:
+    return re.sub(r"\s+", " ", text.translate(PERSIAN_DIGITS).lower()
+                  .replace("ي", "ی").replace("ك", "ک")).strip()
+
+
+def find_assets(query: str, items: list[dict]) -> list[dict]:
+    matches = []
+    seen = set()
+    aliases = [
+        (alias, item_id)
+        for item_id, names in ASSET_ALIASES.items()
+        for alias in names
+    ]
+    for item in items:
+        item_id = item.get("id", "")
+        aliases.extend([
+            (item_id.replace("-", " "), item_id),
+            ((item.get("name") or {}).get("en", ""), item_id),
+        ])
+    for alias, item_id in sorted(aliases, key=lambda pair: len(pair[0]), reverse=True):
+        if not alias or item_id in seen:
+            continue
+        alias = normalize_query(alias)
+        if alias.isascii() and re.search(r"[a-z]", alias):
+            found = re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", query)
+        else:
+            found = alias in query
+        if found:
+            item = next((candidate for candidate in items if candidate.get("id") == item_id), None)
+            if item:
+                matches.append(item)
+                seen.add(item_id)
+    return matches
+
+
+def requested_rate_scope(query: str) -> str | None:
+    currency_phrases = (
+        "همه ارز", "تمام ارز", "نرخ ارز", "قیمت ارز",
+        "all currencies", "all currency", "exchange rates",
+    )
+    market_phrases = (
+        "all rates", "all assets", "همه قیمت", "تمام قیمت", "نرخ همه",
+    )
+    if any(phrase in query for phrase in currency_phrases):
+        return "currency"
+    if any(phrase in query for phrase in market_phrases):
+        return "all"
+    return None
+
+
+class SearchState(StatesGroup):
+    query = State()
+
+class ConvertState(StatesGroup):
+    asset = State()
+    amount = State()
+
+
+def language_for(user) -> str:
+    if user is None:
+        return "en"
+    return get_user_language(user.id, user.language_code)
+
+
+async def replace_or_send(
+    call: CallbackQuery,
+    text: str,
+    reply_markup: InlineKeyboardMarkup,
+) -> None:
+    if call.message.chat.type == "private":
+        await call.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
+    else:
+        await call.message.answer(text, parse_mode="HTML", reply_markup=reply_markup)
+
+
+def welcome_text(language: str = "en") -> str:
+    return ("\u200f" if language == "fa" else "") + (
+        "<b>ᴀʀᴢɪɴᴏ</b>\n"
+        f"<i>{translate('Market moves. Made clear.', language)}</i>\n\n"
+        f"{translate('Currencies  ·  Gold  ·  Crypto  ·  Energy', language)}\n"
+        f"{translate('Live rates, useful details, simple conversions.', language)}\n\n"
+        f"<i>{translate('Created by Parsa Azima', language)}</i>\n\n"
+        f"<b>{translate('Choose your market below.', language)}</b>"
+    )
+
+
+def help_page_text(page: int, language: str = "en") -> str:
+    pages = {
+        1: (
+            "Getting started",
+            (
+                "Browse currencies, gold, coins, crypto, and energy from the menu.",
+                "Open Live Rates for a quick market overview.",
+                "Switch language with the Language button or /language.",
+                "Prices refresh in the background every 10 minutes by default.",
+            ),
+        ),
+        2: (
+            "Prices and group requests",
+            (
+                'Ask "price dollar" or "price dollar or euro" for one or more assets.',
+                'Use "all currencies" for currency rates, or /rates for a full market overview.',
+                "English and Persian keywords are supported. In groups, use commands or disable privacy with BotFather for ordinary messages.",
+            ),
+        ),
+        3: (
+            "Search and conversion",
+            (
+                'Search with /price usd or a keyword such as "price bitcoin".',
+                'Convert with "convert 10 usd to toman" or /convert 10 usd to toman.',
+                "Persian digits are accepted. Toman is the supported conversion target.",
+            ),
+        ),
+    }
+    title, descriptions = pages[page]
+    lines = [f"<b>ᴀʀᴢɪɴᴏ  ·  {translate('Help', language)} {page}/3</b>", f"<b>{translate(title, language)}</b>"]
+    lines.extend(f"• {translate(description, language)}" for description in descriptions)
+    lines.append(f"<i>{translate('Created by Parsa Azima', language)}</i>")
+    return ("\u200f" if language == "fa" else "") + "\n\n".join(lines)
+
+
+async def home(message: Message):
+    language = language_for(message.from_user)
+    await message.answer(
+        welcome_text(language),
+        parse_mode="HTML",
+        reply_markup=main_menu(language),
+    )
+
+@router.message(CommandStart())
+async def start(message: Message):
+    if message.from_user and get_saved_user_language(message.from_user.id):
+        await home(message)
+        return
+    await message.answer(
+        "Choose your language\n\u200fزبان را انتخاب کنید",
+        reply_markup=language_keyboard(),
+    )
+
+@router.message(Command("help"))
+async def help_command(message: Message):
+    language = language_for(message.from_user)
+    await message.answer(
+        help_page_text(1, language),
+        parse_mode="HTML",
+        reply_markup=help_keyboard(1, language),
+    )
+
+@router.message(Command("language", "lang"))
+async def language_command(message: Message):
+    language = language_for(message.from_user)
+    await message.answer(
+        translate("Choose language", language),
+        reply_markup=language_keyboard(language),
+    )
+
+@router.callback_query(F.data == "home")
+async def go_home(call: CallbackQuery):
+    language = language_for(call.from_user)
+    await replace_or_send(call, welcome_text(language), main_menu(language))
+    await call.answer()
+
+@router.callback_query(F.data == "language")
+async def language_picker(call: CallbackQuery):
+    language = language_for(call.from_user)
+    await call.message.answer(
+        translate("Choose language", language),
+        reply_markup=language_keyboard(language),
+    )
+    await call.answer()
+
+@router.callback_query(F.data.startswith("lang:"))
+async def language_selected(call: CallbackQuery):
+    language = call.data.split(":", 1)[1]
+    if language not in {"en", "fa"}:
+        await call.answer(translate("Unsupported language", language_for(call.from_user)), show_alert=True)
+        return
+    set_user_language(call.from_user.id, language)
+    await replace_or_send(call, welcome_text(language), main_menu(language))
+    await call.answer(translate("Language updated", language))
+
+@router.callback_query(F.data.startswith("cat:"))
+async def category(call: CallbackQuery):
+    language = language_for(call.from_user)
+    category_id = call.data.split(":", 1)[1]
+    try:
+        data = await api.get_all()
+        wanted = set(CATEGORY_IDS.get(category_id, []))
+        items = [x for x in data["items"] if x.get("id") in wanted and x.get("price") is not None]
+        if not items:
+            await call.answer(translate("No data is currently available.", language), show_alert=True)
+        else:
+            await call.message.answer(rates_text(items, CATEGORIES[category_id], language), parse_mode="HTML", reply_markup=back_menu(language))
+            await call.answer()
+    except Exception:
+        await call.answer(translate("Could not load rates. Please try again.", language), show_alert=True)
+
+@router.callback_query(F.data.in_({"rates:all", "rates:refresh"}))
+async def all_rates(call: CallbackQuery):
+    language = language_for(call.from_user)
+    try:
+        data = await api.get_all(force=call.data.endswith("refresh"))
+        items = [x for x in data["items"] if x.get("price") is not None and x.get("unit") == "IRT"][:30]
+        await call.message.answer(rates_text(items, language=language), parse_mode="HTML", reply_markup=back_menu(language))
+        await call.answer(translate("Rates refreshed", language) if call.data.endswith("refresh") else translate("Done", language))
+    except Exception:
+        await call.answer(translate("Could not connect to the rates service.", language), show_alert=True)
+
+@router.callback_query(F.data.startswith("item:"))
+async def item_detail(call: CallbackQuery):
+    language = language_for(call.from_user)
+    item_id = call.data.split(":", 1)[1]
+    try:
+        item = await api.get_item(item_id)
+        if not item:
+            await call.answer(translate("Asset not found.", language), show_alert=True)
+        else:
+            await call.message.answer(detail_text(item, language), parse_mode="HTML", reply_markup=back_menu(language))
+            await call.answer()
+    except Exception:
+        await call.answer(translate("Could not load asset details.", language), show_alert=True)
+
+@router.callback_query(F.data == "search")
+async def search_start(call: CallbackQuery, state: FSMContext):
+    language = language_for(call.from_user)
+    await state.set_state(SearchState.query)
+    await call.message.answer(translate("Send an asset name or ID. Example: bitcoin, usd", language))
+    await call.answer()
+
+@router.message(SearchState.query)
+async def search_result(message: Message, state: FSMContext):
+    language = language_for(message.from_user)
+    query = normalize_query(message.text or "")
+    await state.clear()
+    try:
+        data = await api.get_all()
+        found = [
+            item for item in data["items"]
+            if query in item.get("id", "").lower()
+            or query in (item.get("name") or {}).get("en", "").lower()
+            or query in (item.get("name") or {}).get("fa", "").lower()
+            or query in name_of(item, language).lower()
+        ]
+        if not found:
+            await message.answer(translate("No matching assets found.", language), reply_markup=main_menu(language))
+            return
+        for item in found[:10]:
+            asset_id = escape(item["id"])
+            if language == "fa":
+                asset_id = f"\u2066{asset_id}\u2069"
+            await message.answer(
+                f"<b>{escape(name_of(item, language))}</b>\n"
+                f"{translate('ID', language)}: <code>{asset_id}</code>\n"
+                f"{translate('Price', language)}: {escape(price_text(item, language))}\n"
+                f"{translate('24h Change', language)}: {escape(change_text(item.get('change_pct'), language))}",
+                parse_mode="HTML",
+                reply_markup=item_keyboard(item["id"], language),
+            )
+    except Exception:
+        await message.answer(translate("Search failed. Please try again.", language), reply_markup=main_menu(language))
+
+@router.callback_query(F.data == "convert")
+async def convert_start(call: CallbackQuery, state: FSMContext):
+    language = language_for(call.from_user)
+    await state.set_state(ConvertState.asset)
+    await call.message.answer(translate("Send an asset ID. Example: usd or gold-18k", language))
+    await call.answer()
+
+@router.message(ConvertState.asset)
+async def convert_asset(message: Message, state: FSMContext):
+    language = language_for(message.from_user)
+    asset = (message.text or "").strip().lower()
+    item = await api.get_item(asset)
+    if not item or not item.get("price"):
+        await message.answer(translate("Invalid asset ID. Start the conversion again.", language), reply_markup=main_menu(language))
+        await state.clear()
+        return
+    await state.update_data(asset=asset)
+    await state.set_state(ConvertState.amount)
+    unit = translate("Toman", language) if item.get("unit") == "IRT" else f"\u2066{item.get('unit', '')}\u2069"
+    await message.answer(f"{translate('Send the amount in', language)} {escape(unit)}.")
+
+@router.message(ConvertState.amount)
+async def convert_amount(message: Message, state: FSMContext):
+    language = language_for(message.from_user)
+    try:
+        amount = float(normalize_query(message.text or "").replace(",", "").replace("٬", ""))
+        data = await state.get_data()
+        item = await api.get_item(data["asset"])
+        total = amount * float(item["price"])
+        unit = translate("Toman", language) if item.get("unit") == "IRT" else f"\u2066{item.get('unit', '')}\u2069"
+        await message.answer(
+            f"<b>{translate('Conversion Result', language)}</b>\n"
+            f"{fa_number(amount, language)} × {fa_number(item['price'], language)}\n\n"
+            f"<b>{fa_number(total, language)} {escape(unit)}</b>",
+            parse_mode="HTML",
+            reply_markup=main_menu(language),
+        )
+    except (ValueError, TypeError, KeyError):
+        await message.answer(translate("Invalid amount. Send a number only.", language))
+    finally:
+        await state.clear()
+
+@router.callback_query(F.data == "help")
+async def help_callback(call: CallbackQuery):
+    language = language_for(call.from_user)
+    await call.message.answer(
+        help_page_text(1, language),
+        parse_mode="HTML",
+        reply_markup=help_keyboard(1, language),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("help:"))
+async def help_page_callback(call: CallbackQuery):
+    language = language_for(call.from_user)
+    try:
+        page = int(call.data.split(":", 1)[1])
+        if page not in (1, 2, 3):
+            raise ValueError("Invalid help page")
+    except ValueError:
+        await call.answer(translate("Help page not found.", language), show_alert=True)
+        return
+    await replace_or_send(call, help_page_text(page, language), help_keyboard(page, language))
+    await call.answer()
+
+
+@router.message(F.text)
+async def keyword_query(message: Message):
+    language = language_for(message.from_user)
+    raw_text = (message.text or "").strip()
+    command = re.match(r"^/([a-z]+)(?:@[a-z0-9_]+)?(?:\s+(.*))?$", raw_text, re.IGNORECASE)
+    force_rates = False
+    force_price = False
+    force_convert = False
+
+    if command:
+        command_name = command.group(1).lower()
+        if command_name not in {"rates", "rate", "price", "convert"}:
+            return
+        query = normalize_query(command.group(2) or "")
+        force_rates = command_name in {"rates", "rate"} and not query
+        force_price = command_name == "price"
+        force_convert = command_name == "convert"
+    else:
+        query = normalize_query(raw_text)
+
+    conversion_requested = force_convert or any(word in query for word in CONVERT_KEYWORDS)
+    rate_scope = "all" if force_rates else requested_rate_scope(query)
+    has_price_keyword = force_price or any(word in query for word in PRICE_KEYWORDS)
+
+    if not conversion_requested and rate_scope is None and not has_price_keyword:
+        return
+
+    try:
+        data = await api.get_all()
+        items = data["items"]
+
+        if conversion_requested:
+            number = re.search(r"(?<![\w])(\d+(?:[.,]\d+)?)", query)
+            found = find_assets(query, items)
+            target_is_toman = any(word in query for word in TOMAN_KEYWORDS)
+            if not number or not found:
+                await message.reply(translate("Try: convert 10 usd to toman", language))
+                return
+            if not target_is_toman:
+                await message.reply(translate("Conversions to toman are currently supported.", language))
+                return
+
+            item = found[0]
+            amount = float(number.group(1).replace(",", ""))
+            if item.get("unit") == "IRT":
+                rate = item.get("price")
+            else:
+                rate = item.get("price_irt")
+            if rate is None:
+                await message.reply(translate("No toman conversion rate is available for that asset.", language))
+                return
+
+            result = amount * float(rate)
+            await message.reply(
+                ("\u200f" if language == "fa" else "")
+                + f"<b>ᴀʀᴢɪɴᴏ  ·  {translate('Conversion', language)}</b>\n"
+                f"{fa_number(amount, language)} {escape(name_of(item, language))} ≈ "
+                f"<b>{fa_number(result, language)} {translate('Toman', language)}</b>",
+                parse_mode="HTML",
+            )
+            return
+
+        if rate_scope:
+            if rate_scope == "currency":
+                wanted = set(CATEGORY_IDS["currency"])
+                selected = [item for item in items if item.get("id") in wanted and item.get("price") is not None]
+                title = "Currency Rates"
+            else:
+                selected = [item for item in items if item.get("price") is not None and item.get("unit") == "IRT"][:30]
+                title = "Market Rates"
+            if not selected:
+                await message.reply(translate("No rates are currently available.", language))
+                return
+            await message.reply(rates_text(selected, title, language), parse_mode="HTML")
+            return
+
+        found = find_assets(query, items)
+        if found:
+            await message.reply(rates_text(found, "Requested Prices", language), parse_mode="HTML")
+        elif force_price:
+            await message.reply(translate("Try: /price usd", language))
+    except Exception:
+        logger.exception("Keyword rate request failed.")
+        await message.reply(translate("Could not retrieve rates right now. Please try again.", language))

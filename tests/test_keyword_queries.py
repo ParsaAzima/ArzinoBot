@@ -1,0 +1,89 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from handlers import routes
+import localization
+from formatters import rates_text
+from ui import main_menu
+
+
+ITEMS = [
+    {"id": "usd", "price": 420000, "unit": "IRT", "change_pct": 1.2},
+    {"id": "eur", "price": 500000, "unit": "IRT", "change_pct": -0.5},
+]
+
+
+class FakeMessage:
+    def __init__(self, text, from_user=None):
+        self.text = text
+        self.from_user = from_user
+        self.responses = []
+
+    async def reply(self, text, **kwargs):
+        self.responses.append((text, kwargs))
+
+    async def answer(self, text, **kwargs):
+        self.responses.append((text, kwargs))
+
+
+class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
+    @patch.object(routes, "get_saved_user_language", return_value=None)
+    async def test_start_asks_for_language_before_welcome(self, _get_saved_language):
+        message = FakeMessage("/start", from_user=SimpleNamespace(id=12))
+
+        await routes.start(message)
+
+        text, options = message.responses[0]
+        self.assertIn("Choose your language", text)
+        self.assertIn("زبان را انتخاب کنید", text)
+        self.assertEqual(options["reply_markup"].inline_keyboard[0][0].callback_data, "lang:en")
+
+    def test_welcome_and_help_pages(self):
+        welcome = routes.welcome_text()
+        self.assertIn("ᴄʀᴇᴀᴛᴇᴅ ʙʏ ᴘᴀʀꜱᴀ ᴀᴢɪᴍᴀ", welcome)
+        self.assertNotIn("━━━━━━━━", welcome)
+        for page in (1, 2, 3):
+            self.assertIn(f"{page}/3", routes.help_page_text(page))
+
+    def test_persian_rate_format_and_persisted_language(self):
+        rendered = rates_text(ITEMS[:1], language="fa")
+        self.assertIn("دلار آمریکا", rendered)
+        self.assertIn("۴۲۰٬۰۰۰", rendered)
+        self.assertIn("سازنده: پارسا عظیما", rendered)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "languages.sqlite3"
+            with patch.object(localization, "DATABASE_PATH", path):
+                self.assertEqual(localization.get_user_language(23, "fa-IR"), "fa")
+                localization.set_user_language(23, "en")
+                self.assertEqual(localization.get_user_language(23, "fa"), "en")
+        self.assertIn("قیمت‌های لحظه‌ای", main_menu("fa").inline_keyboard[0][0].text)
+
+    def test_persian_price_query_finds_multiple_assets(self):
+        query = routes.normalize_query("قیمت دلار یا یورو")
+        found = routes.find_assets(query, ITEMS)
+        self.assertEqual([item["id"] for item in found], ["usd", "eur"])
+
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock)
+    async def test_persian_conversion_uses_toman_price(self, get_all):
+        get_all.return_value = {"items": ITEMS}
+        message = FakeMessage("۱۰ دلار تبدیل کنه به تومان")
+
+        await routes.keyword_query(message)
+
+        self.assertIn("4,200,000", message.responses[0][0])
+
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock)
+    async def test_ordinary_group_chat_is_ignored(self, get_all):
+        message = FakeMessage("hello everyone")
+
+        await routes.keyword_query(message)
+
+        get_all.assert_not_awaited()
+        self.assertEqual(message.responses, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
