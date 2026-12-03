@@ -27,6 +27,16 @@ PERSIAN_TEXT = {
     "Previous": "قبلی",
     "Next": "بعدی",
     "Language": "زبان",
+    "Settings": "تنظیمات",
+    "Image Theme": "تم تصویر",
+    "Light": "روشن",
+    "Dark": "تیره",
+    "Theme updated": "تم تصویر تغییر کرد",
+    "Export JSON": "خروجی JSON",
+    "Export Markdown": "خروجی Markdown",
+    "Export CSV": "خروجی CSV",
+    "Asset": "دارایی",
+    "Could not create export. Please try again.": "ساخت فایل خروجی ناموفق بود. دوباره تلاش کنید.",
     "Market Image": "تصویر بازار",
     "Prices are shown in Toman": "قیمت‌ها به تومان هستند",
     "Text Only": "فقط متن",
@@ -146,6 +156,10 @@ def _connect() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS user_languages "
         "(user_id INTEGER PRIMARY KEY, language TEXT NOT NULL CHECK(language IN ('en', 'fa')))"
     )
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS image_preferences "
+        "(user_id INTEGER PRIMARY KEY, theme TEXT NOT NULL CHECK(theme IN ('light', 'dark')))"
+    )
     return connection
 
 
@@ -175,4 +189,25 @@ def set_user_language(user_id: int, language: str) -> None:
                 "INSERT INTO user_languages (user_id, language) VALUES (?, ?) "
                 "ON CONFLICT(user_id) DO UPDATE SET language = excluded.language",
                 (user_id, language),
+            )
+
+
+def get_image_theme(user_id: int) -> str:
+    with closing(_connect()) as connection:
+        row = connection.execute(
+            "SELECT theme FROM image_preferences WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    return row[0] if row else "light"
+
+
+def set_image_theme(user_id: int, theme: str) -> None:
+    if theme not in {"light", "dark"}:
+        raise ValueError(f"Unsupported image theme: {theme}")
+    with closing(_connect()) as connection:
+        with connection:
+            connection.execute(
+                "INSERT INTO image_preferences (user_id, theme) VALUES (?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET theme = excluded.theme",
+                (user_id, theme),
             )

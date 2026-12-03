@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from handlers import routes
 import localization
 from formatters import rates_text, name_of
-from ui import main_menu, back_menu, rates_keyboard, help_keyboard, item_keyboard, language_keyboard, CATEGORY_IDS
+from ui import main_menu, back_menu, rates_keyboard, image_mode_keyboard, help_keyboard, item_keyboard, language_keyboard, settings_keyboard, CATEGORY_IDS
 
 
 ITEMS = [
@@ -40,6 +40,7 @@ class FakeCallback:
             edit_text=AsyncMock(),
             answer=AsyncMock(),
             answer_photo=AsyncMock(),
+            answer_document=AsyncMock(),
             message_id=100,
             photo=None,
             chat=SimpleNamespace(id=12),
@@ -48,7 +49,7 @@ class FakeCallback:
         self.from_user = SimpleNamespace(id=12)
         self.answer = AsyncMock()
         self.data = "image:currency"
-        self.bot = SimpleNamespace(edit_message_text=AsyncMock())
+        self.bot = SimpleNamespace(edit_message_text=AsyncMock(), send_message=AsyncMock())
 
 
 class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
@@ -61,6 +62,23 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         callback.message.edit_text.assert_awaited_once()
         callback.message.answer.assert_not_awaited()
 
+    @patch.object(routes, "language_for", return_value="fa")
+    @patch.object(routes, "get_image_theme", return_value="light")
+    @patch.object(routes, "set_image_theme")
+    async def test_settings_toggle_persists_dark_theme_in_place(self, set_theme, _get_theme, _language_for):
+        callback = FakeCallback()
+        callback.data = "settings:theme"
+
+        await routes.toggle_image_theme(callback)
+
+        set_theme.assert_called_once_with(12, "dark")
+        self.assertIn("تیره", callback.message.edit_text.await_args.args[0])
+        self.assertEqual(
+            callback.message.edit_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data,
+            "settings:theme",
+        )
+        callback.message.answer.assert_not_awaited()
+
     def test_submenus_use_back_action_to_home(self):
         self.assertEqual(back_menu().inline_keyboard[0][0].text, "ʙᴀᴄᴋ")
         self.assertEqual(back_menu().inline_keyboard[0][0].callback_data, "home")
@@ -70,15 +88,29 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
             [button.callback_data for button in rates_keyboard("en", "currency").inline_keyboard[0]],
             ["view:currency:text", "view:currency:image", "view:currency:both"],
         )
+        self.assertEqual(
+            [button.callback_data for button in rates_keyboard("en", "currency").inline_keyboard[1]],
+            ["export:json:currency", "export:md:currency", "export:csv:currency"],
+        )
+        self.assertEqual(
+            [button.callback_data for button in image_mode_keyboard("currency", "rates-123", "en").inline_keyboard[1]],
+            ["export:json:currency", "export:md:currency", "export:csv:currency"],
+        )
+        self.assertEqual(
+            main_menu().inline_keyboard[-1][0].url,
+            "https://github.com/ParsaAzima/ArzinoBot",
+        )
 
     def test_all_inline_buttons_have_supported_styles(self):
         keyboards = (
             main_menu(),
             back_menu(),
             rates_keyboard(),
+            image_mode_keyboard("all", "home-123"),
             item_keyboard("usd"),
             help_keyboard(2),
             language_keyboard(),
+            settings_keyboard("en", "dark"),
         )
         for keyboard in keyboards:
             for row in keyboard.inline_keyboard:
@@ -93,6 +125,7 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
             item_keyboard("usd"),
             help_keyboard(2),
             language_keyboard(),
+            settings_keyboard("en", "dark"),
         )
         emoji_pattern = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]")
         for keyboard in keyboards:
@@ -137,6 +170,9 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(localization.get_user_language(23, "fa-IR"), "fa")
                 localization.set_user_language(23, "en")
                 self.assertEqual(localization.get_user_language(23, "fa"), "en")
+                self.assertEqual(localization.get_image_theme(23), "light")
+                localization.set_image_theme(23, "dark")
+                self.assertEqual(localization.get_image_theme(23), "dark")
         self.assertIn("قیمت‌های لحظه‌ای", main_menu("fa").inline_keyboard[0][0].text)
 
     def test_persian_price_query_finds_multiple_assets(self):
@@ -168,9 +204,10 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.responses, [])
 
     @patch.object(routes, "language_for", return_value="en")
+    @patch.object(routes, "get_image_theme", return_value="dark")
     @patch.object(routes.market_card_renderer, "get_image", new_callable=AsyncMock, return_value=b"png")
     @patch.object(routes.api, "get_all", new_callable=AsyncMock)
-    async def test_market_view_sends_cached_image_without_a_second_text_message(self, get_all, get_image, _language_for):
+    async def test_market_view_sends_cached_image_without_a_second_text_message(self, get_all, get_image, _get_theme, _language_for):
         get_all.return_value = {
             "items": [
                 {"id": "usd", "price": 420000, "unit": "IRT", "change_pct": 1.2},
@@ -182,11 +219,12 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
 
         await routes.market_view_callback(callback)
 
-        get_image.assert_awaited_once_with(get_all.return_value["items"][:1], "en", "Currencies")
+        get_image.assert_awaited_once_with(get_all.return_value["items"][:1], "en", "Currencies", "dark")
         callback.message.answer_photo.assert_awaited_once()
+        callback.message.delete.assert_awaited_once()
         self.assertEqual(callback.message.answer_photo.await_args.kwargs["reply_markup"].inline_keyboard[-1][0].callback_data,
                          "view:currency:text:rates-100")
-        callback.message.edit_text.assert_awaited_once()
+        callback.message.edit_text.assert_not_awaited()
         callback.message.answer.assert_not_awaited()
 
     @patch.object(routes, "language_for", return_value="en")
@@ -203,7 +241,7 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         callback.message.answer.assert_not_awaited()
 
     @patch.object(routes, "language_for", return_value="en")
-    async def test_back_from_photo_removes_it_and_restores_home_in_place(self, _language_for):
+    async def test_back_from_photo_replaces_it_without_duplicate_content(self, _language_for):
         callback = FakeCallback()
         callback.message.photo = [object()]
         callback.data = "view:all:text:home-77"
@@ -211,9 +249,42 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         await routes.market_view_callback(callback)
 
         callback.message.delete.assert_awaited_once()
-        callback.bot.edit_message_text.assert_awaited_once()
-        self.assertEqual(callback.bot.edit_message_text.await_args.kwargs["message_id"], 77)
+        callback.bot.send_message.assert_awaited_once()
+        self.assertEqual(callback.bot.send_message.await_args.kwargs["chat_id"], 12)
         callback.message.answer.assert_not_awaited()
+
+    @patch.object(routes, "language_for", return_value="en")
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock, return_value={"items": ITEMS})
+    async def test_returning_to_rates_replaces_photo_with_one_text_message(self, get_all, _language_for):
+        callback = FakeCallback()
+        callback.message.photo = [object()]
+        callback.data = "view:currency:text:rates-77"
+
+        await routes.market_view_callback(callback)
+
+        get_all.assert_awaited_once()
+        callback.bot.send_message.assert_awaited_once()
+        self.assertEqual(
+            callback.bot.send_message.await_args.kwargs["text"],
+            rates_text(ITEMS, "Currencies", "en"),
+        )
+        callback.message.delete.assert_awaited_once()
+        callback.message.answer.assert_not_awaited()
+
+    @patch.object(routes, "language_for", return_value="en")
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock, return_value={"items": ITEMS})
+    async def test_export_button_sends_requested_download(self, get_all, _language_for):
+        callback = FakeCallback()
+        callback.data = "export:csv:currency"
+
+        await routes.export_rates_callback(callback)
+
+        get_all.assert_awaited_once()
+        callback.message.answer_document.assert_awaited_once()
+        exported_file = callback.message.answer_document.await_args.args[0]
+        self.assertEqual(exported_file.filename, "arzino-currency.csv")
+        self.assertIn(b"usd", exported_file.data)
+        callback.answer.assert_awaited_once()
 
 
 if __name__ == "__main__":

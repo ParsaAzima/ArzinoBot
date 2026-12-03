@@ -16,16 +16,25 @@ from api import api
 from ui import (
     CATEGORIES,
     CATEGORY_IDS,
-    back_menu,
     help_keyboard,
     image_mode_keyboard,
     item_keyboard,
     language_keyboard,
     main_menu,
+    price_detail_keyboard,
     rates_keyboard,
+    settings_keyboard,
 )
 from formatters import rates_text, detail_text, name_of, price_text, fa_number, change_text
-from localization import get_user_language, get_saved_user_language, set_user_language, translate
+from exporters import EXPORT_FORMATS, format_rates_export
+from localization import (
+    get_image_theme,
+    get_user_language,
+    get_saved_user_language,
+    set_image_theme,
+    set_user_language,
+    translate,
+)
 from market_card import market_card_renderer
 
 router = Router()
@@ -132,7 +141,11 @@ def scope_for_items(items: list[dict]) -> str | None:
         if item_id_set == set(category_ids):
             return scope
     scope = f"set-{','.join(item_ids)}"
-    return scope if len(f"view:{scope}:both".encode("utf-8")) <= 64 else None
+    callback_lengths = (
+        len(f"view:{scope}:both".encode("utf-8")),
+        len(f"export:json:{scope}".encode("utf-8")),
+    )
+    return scope if max(callback_lengths) <= 64 else None
 
 def snapshot_for_scope(data: dict, scope: str, language: str) -> tuple[list[dict], str]:
     if scope == "all":
@@ -178,23 +191,30 @@ async def restore_rate_source(call: CallbackQuery, source_ref: str, scope: str, 
     if not source_id.isdigit():
         raise ValueError("Invalid source message reference.")
     if source_kind == "home":
-        await call.bot.edit_message_text(
+        restored_message = await call.bot.send_message(
             chat_id=call.message.chat.id,
-            message_id=int(source_id),
             text=welcome_text(language),
             parse_mode="HTML",
             reply_markup=main_menu(language),
         )
-        return
-    data = await api.get_all()
-    items, title = snapshot_for_scope(data, scope, language)
-    await call.bot.edit_message_text(
-        chat_id=call.message.chat.id,
-        message_id=int(source_id),
-        text=rates_text(items, title, language),
-        parse_mode="HTML",
-        reply_markup=rates_keyboard(language, scope),
-    )
+    else:
+        data = await api.get_all()
+        items, title = snapshot_for_scope(data, scope, language)
+        restored_message = await call.bot.send_message(
+            chat_id=call.message.chat.id,
+            text=rates_text(items, title, language),
+            parse_mode="HTML",
+            reply_markup=rates_keyboard(language, scope),
+        )
+    try:
+        await call.message.delete()
+    except Exception:
+        logger.exception("Could not delete the old market image after restoring text.")
+        try:
+            await restored_message.delete()
+        except Exception:
+            logger.exception("Could not remove the replacement text after failing to delete the image.")
+        raise
 
 
 async def edit_callback_message(
@@ -249,6 +269,12 @@ def help_page_text(page: int, language: str = "en") -> str:
     lines.append(f"<i>{translate('Created by Parsa Azima', language)}</i>")
     return ("\u200f" if language == "fa" else "") + "\n\n".join(lines)
 
+def settings_text(theme: str, language: str = "en") -> str:
+    return (
+        f"<b>ᴀʀᴢɪɴᴏ  ·  {translate('Settings', language)}</b>\n\n"
+        f"{translate('Image Theme', language)}: <b>{translate(theme.title(), language)}</b>"
+    )
+
 
 async def home(message: Message):
     language = language_for(message.from_user)
@@ -285,6 +311,16 @@ async def language_command(message: Message):
         reply_markup=language_keyboard(language),
     )
 
+@router.message(Command("settings"))
+async def settings_command(message: Message):
+    language = language_for(message.from_user)
+    theme = get_image_theme(message.from_user.id)
+    await message.answer(
+        settings_text(theme, language),
+        parse_mode="HTML",
+        reply_markup=settings_keyboard(language, theme),
+    )
+
 @router.callback_query(F.data == "home")
 async def go_home(call: CallbackQuery):
     language = language_for(call.from_user)
@@ -299,6 +335,29 @@ async def language_picker(call: CallbackQuery):
         reply_markup=language_keyboard(language),
     )
     await call.answer()
+
+@router.callback_query(F.data == "settings")
+async def settings_page(call: CallbackQuery):
+    language = language_for(call.from_user)
+    theme = get_image_theme(call.from_user.id)
+    await call.message.edit_text(
+        settings_text(theme, language),
+        parse_mode="HTML",
+        reply_markup=settings_keyboard(language, theme),
+    )
+    await call.answer()
+
+@router.callback_query(F.data == "settings:theme")
+async def toggle_image_theme(call: CallbackQuery):
+    language = language_for(call.from_user)
+    theme = "dark" if get_image_theme(call.from_user.id) == "light" else "light"
+    set_image_theme(call.from_user.id, theme)
+    await call.message.edit_text(
+        settings_text(theme, language),
+        parse_mode="HTML",
+        reply_markup=settings_keyboard(language, theme),
+    )
+    await call.answer(translate("Theme updated", language))
 
 @router.callback_query(F.data.startswith("lang:"))
 async def language_selected(call: CallbackQuery):
@@ -345,6 +404,35 @@ async def all_rates(call: CallbackQuery):
     except Exception:
         await call.answer(translate("Could not connect to the rates service.", language), show_alert=True)
 
+@router.callback_query(F.data.startswith("export:"))
+async def export_rates_callback(call: CallbackQuery):
+    language = language_for(call.from_user)
+    parts = call.data.split(":", 2)
+    if len(parts) != 3 or parts[1] not in EXPORT_FORMATS:
+        await call.answer(translate("Could not create export. Please try again.", language), show_alert=True)
+        return
+
+    file_format, scope = parts[1], parts[2]
+    try:
+        data = await api.get_all()
+        items, title = snapshot_for_scope(data, scope, language)
+        if not items:
+            await call.answer(translate("No rates are currently available.", language), show_alert=True)
+            return
+
+        content = format_rates_export(items, title, language, file_format)
+        encoding = "utf-8-sig" if file_format == "csv" else "utf-8"
+        safe_scope = re.sub(r"[^a-zA-Z0-9_-]+", "-", scope).strip("-") or "market"
+        filename = f"arzino-{safe_scope}.{EXPORT_FORMATS[file_format]}"
+        await call.message.answer_document(
+            BufferedInputFile(content.encode(encoding), filename=filename),
+            caption=translate(f"Export {file_format.upper() if file_format != 'md' else 'Markdown'}", language),
+        )
+        await call.answer()
+    except Exception:
+        logger.exception("Could not export the requested market data.")
+        await call.answer(translate("Could not create export. Please try again.", language), show_alert=True)
+
 @router.callback_query(F.data.startswith("image:"))
 async def market_image(call: CallbackQuery):
     scope = call.data.split(":", 1)[1]
@@ -375,7 +463,6 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
         if call.message.photo and mode == "text":
             await call.answer()
             callback_answered = True
-            await call.message.delete()
             await restore_rate_source(call, source_ref, scope, language)
             return
 
@@ -392,7 +479,8 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
 
         await call.answer()
         callback_answered = True
-        image = await market_card_renderer.get_image(items, language, title)
+        theme = get_image_theme(call.from_user.id)
+        image = await market_card_renderer.get_image(items, language, title, theme)
         caption = image_caption(items, title, language) if mode == "both" else None
         keyboard = image_mode_keyboard(scope, source_ref, language)
         media = InputMediaPhoto(
@@ -403,16 +491,21 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
         if call.message.photo:
             await call.message.edit_media(media=media, reply_markup=keyboard)
         else:
-            await call.message.answer_photo(
+            sent_photo = await call.message.answer_photo(
                 photo=BufferedInputFile(image, filename="arzino-market.png"),
                 caption=caption,
                 parse_mode="HTML" if caption else None,
                 reply_markup=keyboard,
             )
             try:
-                await call.message.edit_text(translate("Image preview", language))
+                await call.message.delete()
             except Exception:
-                logger.exception("Could not replace the source message with an image preview label.")
+                logger.exception("Could not delete the source text after sending a market image.")
+                try:
+                    await sent_photo.delete()
+                except Exception:
+                    logger.exception("Could not remove the market image after failing to delete its source text.")
+                raise
     except Exception:
         logger.exception("Could not update the market view.")
         if callback_answered:
@@ -436,7 +529,7 @@ async def item_detail(call: CallbackQuery):
         if not item:
             await call.answer(translate("Asset not found.", language), show_alert=True)
         else:
-            await edit_callback_message(call, detail_text(item, language), back_menu(language))
+            await edit_callback_message(call, detail_text(item, language), price_detail_keyboard(item_id, language))
             await call.answer()
     except Exception:
         await call.answer(translate("Could not load asset details.", language), show_alert=True)

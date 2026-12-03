@@ -27,8 +27,16 @@ def main_menu(language: str = "en") -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=translate(CATEGORIES["oil"], language), callback_data="cat:oil", style="success"), InlineKeyboardButton(text=translate("Search", language), callback_data="search", style="primary")],
         [InlineKeyboardButton(text=translate("Convert", language), callback_data="convert", style="primary"), InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="primary")],
         [InlineKeyboardButton(text=translate("Refresh Rates", language), callback_data="rates:refresh", style="success")],
-        [InlineKeyboardButton(text=translate("Language", language), callback_data="language", style="primary")],
+        [InlineKeyboardButton(text=translate("Language", language), callback_data="language", style="primary"), InlineKeyboardButton(text=translate("Settings", language), callback_data="settings", style="primary")],
+        [InlineKeyboardButton(text="github.com/ParsaAzima/ArzinoBot", url="https://github.com/ParsaAzima/ArzinoBot", style="primary")],
     ])
+
+def export_buttons(scope: str, language: str = "en") -> list[InlineKeyboardButton]:
+    return [
+        InlineKeyboardButton(text=translate("Export JSON", language), callback_data=f"export:json:{scope}", style="primary"),
+        InlineKeyboardButton(text=translate("Export Markdown", language), callback_data=f"export:md:{scope}", style="primary"),
+        InlineKeyboardButton(text=translate("Export CSV", language), callback_data=f"export:csv:{scope}", style="primary"),
+    ]
 
 def back_menu(language: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -42,6 +50,7 @@ def rates_keyboard(language: str = "en", image_scope: str = "all") -> InlineKeyb
             InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{image_scope}:image", style="primary"),
             InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{image_scope}:both", style="success"),
         ],
+        export_buttons(image_scope, language),
         [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
     ])
 
@@ -52,6 +61,7 @@ def image_mode_keyboard(scope: str, source_message: str, language: str = "en") -
             InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{scope}:image:{source_message}", style="primary"),
             InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{scope}:both:{source_message}", style="success"),
         ],
+        export_buttons(scope, language),
         [InlineKeyboardButton(text=translate("Back", language), callback_data=f"view:{scope}:text:{source_message}", style="primary")],
     ])
 
@@ -62,8 +72,15 @@ def item_keyboard(item_id: str, language: str = "en") -> InlineKeyboardMarkup:
             InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:item-{item_id}:image", style="primary"),
             InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:item-{item_id}:both", style="success"),
         ],
+        export_buttons(f"item-{item_id}", language),
         [InlineKeyboardButton(text=translate("View Details", language), callback_data=f"item:{item_id}", style="primary")],
         [InlineKeyboardButton(text=translate("Back to Rates", language), callback_data="rates:all", style="primary"), InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
+    ])
+
+def price_detail_keyboard(item_id: str, language: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        export_buttons(f"item-{item_id}", language),
+        [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
     ])
 
 def help_keyboard(page: int, language: str = "en") -> InlineKeyboardMarkup:
@@ -83,5 +100,15 @@ def language_keyboard(language: str = "en") -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="English", callback_data="lang:en", style="primary"),
             InlineKeyboardButton(text="فارسی", callback_data="lang:fa", style="primary"),
         ],
+        [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
+    ])
+
+def settings_keyboard(language: str, theme: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text=f"{translate('Image Theme', language)}: {translate(theme.title(), language)}",
+            callback_data="settings:theme",
+            style="primary",
+        )],
         [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
     ])
