@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from handlers import routes
 import localization
 from formatters import rates_text
-from ui import main_menu, back_menu, help_keyboard, item_keyboard
+from ui import main_menu, back_menu, help_keyboard, item_keyboard, language_keyboard
 
 
 ITEMS = [
@@ -51,6 +51,19 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(back_menu().inline_keyboard[0][0].callback_data, "home")
         self.assertEqual(item_keyboard("usd").inline_keyboard[-1][-1].callback_data, "home")
         self.assertEqual(help_keyboard(1).inline_keyboard[-1][0].callback_data, "home")
+
+    def test_all_inline_buttons_have_supported_styles(self):
+        keyboards = (
+            main_menu(),
+            back_menu(),
+            item_keyboard("usd"),
+            help_keyboard(2),
+            language_keyboard(),
+        )
+        for keyboard in keyboards:
+            for row in keyboard.inline_keyboard:
+                for button in row:
+                    self.assertIn(button.style, {"primary", "success", "danger"})
 
     @patch.object(routes, "get_saved_user_language", return_value=None)
     async def test_start_asks_for_language_before_welcome(self, _get_saved_language):
