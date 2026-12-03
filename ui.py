@@ -29,12 +29,12 @@ def main_menu(language: str = "en") -> InlineKeyboardMarkup:
     ])
 
 def back_menu(language: str = "en") -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=translate("Main Menu", language), callback_data="home")]])
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=translate("Back", language), callback_data="home")]])
 
 def item_keyboard(item_id: str, language: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=translate("View Details", language), callback_data=f"item:{item_id}")],
-        [InlineKeyboardButton(text=translate("Back to Rates", language), callback_data="rates:all"), InlineKeyboardButton(text=translate("Main Menu", language), callback_data="home")],
+        [InlineKeyboardButton(text=translate("Back to Rates", language), callback_data="rates:all"), InlineKeyboardButton(text=translate("Back", language), callback_data="home")],
     ])
 
 def help_keyboard(page: int, language: str = "en") -> InlineKeyboardMarkup:
@@ -45,7 +45,7 @@ def help_keyboard(page: int, language: str = "en") -> InlineKeyboardMarkup:
         navigation.append(InlineKeyboardButton(text=translate("Next", language), callback_data=f"help:{page + 1}"))
     return InlineKeyboardMarkup(inline_keyboard=[
         navigation,
-        [InlineKeyboardButton(text=translate("Main Menu", language), callback_data="home")],
+        [InlineKeyboardButton(text=translate("Back", language), callback_data="home")],
     ])
 
 def language_keyboard(language: str = "en") -> InlineKeyboardMarkup:
@@ -54,4 +54,5 @@ def language_keyboard(language: str = "en") -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="English", callback_data="lang:en"),
             InlineKeyboardButton(text="فارسی", callback_data="lang:fa"),
         ],
+        [InlineKeyboardButton(text=translate("Back", language), callback_data="home")],
     ])

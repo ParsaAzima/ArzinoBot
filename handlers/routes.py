@@ -105,15 +105,12 @@ def language_for(user) -> str:
     return get_user_language(user.id, user.language_code)
 
 
-async def replace_or_send(
+async def edit_callback_message(
     call: CallbackQuery,
     text: str,
     reply_markup: InlineKeyboardMarkup,
 ) -> None:
-    if call.message.chat.type == "private":
-        await call.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
-    else:
-        await call.message.answer(text, parse_mode="HTML", reply_markup=reply_markup)
+    await call.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
 
 
 def welcome_text(language: str = "en") -> str:
@@ -200,13 +197,13 @@ async def language_command(message: Message):
 @router.callback_query(F.data == "home")
 async def go_home(call: CallbackQuery):
     language = language_for(call.from_user)
-    await replace_or_send(call, welcome_text(language), main_menu(language))
+    await edit_callback_message(call, welcome_text(language), main_menu(language))
     await call.answer()
 
 @router.callback_query(F.data == "language")
 async def language_picker(call: CallbackQuery):
     language = language_for(call.from_user)
-    await call.message.answer(
+    await call.message.edit_text(
         translate("Choose language", language),
         reply_markup=language_keyboard(language),
     )
@@ -219,7 +216,7 @@ async def language_selected(call: CallbackQuery):
         await call.answer(translate("Unsupported language", language_for(call.from_user)), show_alert=True)
         return
     set_user_language(call.from_user.id, language)
-    await replace_or_send(call, welcome_text(language), main_menu(language))
+    await edit_callback_message(call, welcome_text(language), main_menu(language))
     await call.answer(translate("Language updated", language))
 
 @router.callback_query(F.data.startswith("cat:"))
@@ -233,7 +230,11 @@ async def category(call: CallbackQuery):
         if not items:
             await call.answer(translate("No data is currently available.", language), show_alert=True)
         else:
-            await call.message.answer(rates_text(items, CATEGORIES[category_id], language), parse_mode="HTML", reply_markup=back_menu(language))
+            await edit_callback_message(
+                call,
+                rates_text(items, CATEGORIES[category_id], language),
+                back_menu(language),
+            )
             await call.answer()
     except Exception:
         await call.answer(translate("Could not load rates. Please try again.", language), show_alert=True)
@@ -244,7 +245,11 @@ async def all_rates(call: CallbackQuery):
     try:
         data = await api.get_all(force=call.data.endswith("refresh"))
         items = [x for x in data["items"] if x.get("price") is not None and x.get("unit") == "IRT"][:30]
-        await call.message.answer(rates_text(items, language=language), parse_mode="HTML", reply_markup=back_menu(language))
+        await edit_callback_message(
+            call,
+            rates_text(items, language=language),
+            back_menu(language),
+        )
         await call.answer(translate("Rates refreshed", language) if call.data.endswith("refresh") else translate("Done", language))
     except Exception:
         await call.answer(translate("Could not connect to the rates service.", language), show_alert=True)
@@ -258,7 +263,7 @@ async def item_detail(call: CallbackQuery):
         if not item:
             await call.answer(translate("Asset not found.", language), show_alert=True)
         else:
-            await call.message.answer(detail_text(item, language), parse_mode="HTML", reply_markup=back_menu(language))
+            await edit_callback_message(call, detail_text(item, language), back_menu(language))
             await call.answer()
     except Exception:
         await call.answer(translate("Could not load asset details.", language), show_alert=True)
@@ -347,7 +352,7 @@ async def convert_amount(message: Message, state: FSMContext):
 @router.callback_query(F.data == "help")
 async def help_callback(call: CallbackQuery):
     language = language_for(call.from_user)
-    await call.message.answer(
+    await call.message.edit_text(
         help_page_text(1, language),
         parse_mode="HTML",
         reply_markup=help_keyboard(1, language),

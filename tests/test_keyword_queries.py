@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from handlers import routes
 import localization
 from formatters import rates_text
-from ui import main_menu
+from ui import main_menu, back_menu, help_keyboard, item_keyboard
 
 
 ITEMS = [
@@ -29,7 +29,29 @@ class FakeMessage:
         self.responses.append((text, kwargs))
 
 
+class FakeCallback:
+    def __init__(self):
+        self.message = SimpleNamespace(edit_text=AsyncMock(), answer=AsyncMock())
+        self.from_user = SimpleNamespace(id=12)
+        self.answer = AsyncMock()
+
+
 class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
+    @patch.object(routes, "language_for", return_value="en")
+    async def test_back_edits_current_message_instead_of_sending_another(self, _language_for):
+        callback = FakeCallback()
+
+        await routes.go_home(callback)
+
+        callback.message.edit_text.assert_awaited_once()
+        callback.message.answer.assert_not_awaited()
+
+    def test_submenus_use_back_action_to_home(self):
+        self.assertEqual(back_menu().inline_keyboard[0][0].text, "ʙᴀᴄᴋ")
+        self.assertEqual(back_menu().inline_keyboard[0][0].callback_data, "home")
+        self.assertEqual(item_keyboard("usd").inline_keyboard[-1][-1].callback_data, "home")
+        self.assertEqual(help_keyboard(1).inline_keyboard[-1][0].callback_data, "home")
+
     @patch.object(routes, "get_saved_user_language", return_value=None)
     async def test_start_asks_for_language_before_welcome(self, _get_saved_language):
         message = FakeMessage("/start", from_user=SimpleNamespace(id=12))

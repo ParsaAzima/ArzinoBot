@@ -21,6 +21,7 @@ PERSIAN_TEXT = {
     "Help": "راهنما",
     "Refresh Rates": "به‌روزرسانی قیمت‌ها",
     "Main Menu": "منوی اصلی",
+    "Back": "بازگشت",
     "View Details": "جزئیات",
     "Back to Rates": "بازگشت به قیمت‌ها",
     "Previous": "قبلی",
