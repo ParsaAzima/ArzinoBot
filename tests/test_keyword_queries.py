@@ -65,6 +65,14 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
                 for button in row:
                     self.assertIn(button.style, {"primary", "success", "danger"})
 
+    def test_menu_uses_a_few_relevant_standard_emojis(self):
+        buttons = [button for row in main_menu().inline_keyboard for button in row]
+        labels = {button.callback_data: button.text for button in buttons}
+        self.assertIn("📊", labels["rates:all"])
+        self.assertIn("💱", labels["cat:currency"])
+        self.assertIn("🔎", labels["search"])
+        self.assertTrue(all(button.icon_custom_emoji_id is None for button in buttons))
+
     @patch.object(routes, "get_saved_user_language", return_value=None)
     async def test_start_asks_for_language_before_welcome(self, _get_saved_language):
         message = FakeMessage("/start", from_user=SimpleNamespace(id=12))

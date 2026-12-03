@@ -17,15 +17,21 @@ CATEGORY_IDS = {
     "oil": ["brent", "brent-spot", "wti", "wti-spot", "opec-basket", "natural-gas"],
 }
 
+
+def button_text(label: str, language: str, icon: str | None = None) -> str:
+    translated = translate(label, language)
+    return f"{icon} {translated}" if icon else translated
+
+
 def main_menu(language: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="primary")],
-        [InlineKeyboardButton(text=translate(CATEGORIES["currency"], language), callback_data="cat:currency", style="success"), InlineKeyboardButton(text=translate(CATEGORIES["gold"], language), callback_data="cat:gold", style="success")],
+        [InlineKeyboardButton(text=button_text("Live Rates", language, "📊"), callback_data="rates:all", style="primary")],
+        [InlineKeyboardButton(text=button_text(CATEGORIES["currency"], language, "💱"), callback_data="cat:currency", style="success"), InlineKeyboardButton(text=button_text(CATEGORIES["gold"], language, "🪙"), callback_data="cat:gold", style="success")],
         [InlineKeyboardButton(text=translate(CATEGORIES["coin"], language), callback_data="cat:coin", style="success"), InlineKeyboardButton(text=translate(CATEGORIES["crypto"], language), callback_data="cat:crypto", style="success")],
-        [InlineKeyboardButton(text=translate(CATEGORIES["oil"], language), callback_data="cat:oil", style="success"), InlineKeyboardButton(text=translate("Search", language), callback_data="search", style="primary")],
-        [InlineKeyboardButton(text=translate("Convert", language), callback_data="convert", style="primary"), InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="primary")],
+        [InlineKeyboardButton(text=button_text(CATEGORIES["oil"], language, "🛢️"), callback_data="cat:oil", style="success"), InlineKeyboardButton(text=button_text("Search", language, "🔎"), callback_data="search", style="primary")],
+        [InlineKeyboardButton(text=button_text("Convert", language, "🔄"), callback_data="convert", style="primary"), InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="primary")],
         [InlineKeyboardButton(text=translate("Refresh Rates", language), callback_data="rates:refresh", style="success")],
-        [InlineKeyboardButton(text=translate("Language", language), callback_data="language", style="primary")],
+        [InlineKeyboardButton(text=button_text("Language", language, "🌐"), callback_data="language", style="primary")],
     ])
 
 def back_menu(language: str = "en") -> InlineKeyboardMarkup:
