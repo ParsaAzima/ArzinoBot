@@ -18,22 +18,60 @@ CATEGORY_IDS = {
 }
 
 
+
 def main_menu(language: str = "en", compact: bool = False) -> InlineKeyboardMarkup:
     if compact:
         return InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="primary")],
+            [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="success")],
             [InlineKeyboardButton(text=translate("Market Image", language), callback_data="view:all:image:home", style="primary")],
         ])
+
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="primary")],
-        [InlineKeyboardButton(text=translate("Market Image", language), callback_data="view:all:image:home", style="primary")],
-        [InlineKeyboardButton(text=translate(CATEGORIES["currency"], language), callback_data="cat:currency", style="success"), InlineKeyboardButton(text=translate(CATEGORIES["gold"], language), callback_data="cat:gold", style="success")],
-        [InlineKeyboardButton(text=translate(CATEGORIES["coin"], language), callback_data="cat:coin", style="success"), InlineKeyboardButton(text=translate(CATEGORIES["crypto"], language), callback_data="cat:crypto", style="success")],
-        [InlineKeyboardButton(text=translate(CATEGORIES["oil"], language), callback_data="cat:oil", style="success"), InlineKeyboardButton(text=translate("Search", language), callback_data="search", style="primary")],
-        [InlineKeyboardButton(text=translate("Convert", language), callback_data="convert", style="primary"), InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="primary")],
-        [InlineKeyboardButton(text=translate("Refresh Rates", language), callback_data="rates:refresh", style="success")],
-        [InlineKeyboardButton(text=translate("Language", language), callback_data="language", style="primary"), InlineKeyboardButton(text=translate("Settings", language), callback_data="settings", style="primary")],
-        [InlineKeyboardButton(text="github.com/ParsaAzima/ArzinoBot", url="https://github.com/ParsaAzima/ArzinoBot", style="primary")],
+        # Main actions
+        [
+            InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="success"),
+        ],
+        [
+            InlineKeyboardButton(text=translate("Market Image", language), callback_data="view:all:image:home", style="primary"),
+        ],
+
+        # Market categories
+        [
+            InlineKeyboardButton(text=translate("Currencies", language), callback_data="cat:currency", style="primary"),
+            InlineKeyboardButton(text=translate("Gold & Metals", language), callback_data="cat:gold", style="success"),
+        ],
+        [
+            InlineKeyboardButton(text=translate("Coins", language), callback_data="cat:coin", style="danger"),
+            InlineKeyboardButton(text=translate("Crypto", language), callback_data="cat:crypto", style="primary"),
+        ],
+        [
+            InlineKeyboardButton(text=translate("Oil & Energy", language), callback_data="cat:oil", style="success"),
+            InlineKeyboardButton(text=translate("Search", language), callback_data="search", style="danger"),
+        ],
+
+        # Tools
+        [
+            InlineKeyboardButton(text=translate("Convert", language), callback_data="convert", style="primary"),
+            InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="success"),
+        ],
+        [
+            InlineKeyboardButton(text=translate("Refresh Rates", language), callback_data="rates:refresh", style="success"),
+        ],
+
+        # Preferences
+        [
+            InlineKeyboardButton(text=translate("Language", language), callback_data="language", style="primary"),
+            InlineKeyboardButton(text=translate("Settings", language), callback_data="settings", style="danger"),
+        ],
+
+        # Repository
+        [
+            InlineKeyboardButton(
+                text="GitHub",
+                url="https://github.com/ParsaAzima/ArzinoBot",
+                style="primary",
+            ),
+        ],
     ])
 
 def export_buttons(scope: str, language: str = "en") -> list[InlineKeyboardButton]:
