@@ -10,6 +10,7 @@ Arzino is a bilingual English/Persian Telegram bot for currency, gold, coin, cry
 - Export current market prices as JSON, Markdown, or CSV
 - Search by English asset name or ID
 - English and Persian keyword requests in private chats and groups
+- Compact group replies with text/image view controls only (no exports or back buttons)
 - Per-user language selection, stored in SQLite across restarts
 - Per-user light/dark theme for market images
 - Price lookups, currency lists, and conversions to toman

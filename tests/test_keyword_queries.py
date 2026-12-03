@@ -21,9 +21,10 @@ ITEMS = [
 
 
 class FakeMessage:
-    def __init__(self, text, from_user=None):
+    def __init__(self, text, from_user=None, chat_type="private"):
         self.text = text
         self.from_user = from_user
+        self.chat = SimpleNamespace(type=chat_type)
         self.responses = []
         self.photos = []
 
@@ -105,6 +106,23 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
             main_menu().inline_keyboard[-1][0].url,
             "https://github.com/ParsaAzima/ArzinoBot",
         )
+        self.assertEqual(len(main_menu(compact=True).inline_keyboard), 2)
+        compact_rates = rates_keyboard("en", "currency", compact=True)
+        self.assertEqual(len(compact_rates.inline_keyboard), 1)
+        self.assertEqual(
+            [button.callback_data for button in compact_rates.inline_keyboard[0]],
+            ["view:currency:text", "view:currency:image", "view:currency:both"],
+        )
+        compact_image = image_mode_keyboard("currency", "rates-123", "en", compact=True)
+        self.assertEqual(len(compact_image.inline_keyboard), 1)
+        self.assertEqual(
+            [button.callback_data for button in compact_image.inline_keyboard[0]],
+            [
+                "view:currency:text:rates-123",
+                "view:currency:image:rates-123",
+                "view:currency:both:rates-123",
+            ],
+        )
 
     def test_all_inline_buttons_have_supported_styles(self):
         keyboards = (
@@ -155,6 +173,22 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("زبان را انتخاب کنید", text)
         self.assertEqual(options["reply_markup"].inline_keyboard[0][0].callback_data, "lang:en")
 
+    @patch.object(routes, "get_saved_user_language", return_value=None)
+    async def test_group_start_uses_a_compact_market_menu(self, _get_saved_language):
+        message = FakeMessage(
+            "/start",
+            from_user=SimpleNamespace(id=12, language_code="en"),
+            chat_type="group",
+        )
+
+        await routes.start(message)
+
+        self.assertEqual(len(message.responses), 1)
+        markup = message.responses[0][1]["reply_markup"]
+        self.assertEqual(len(markup.inline_keyboard), 2)
+        callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
+        self.assertEqual(callbacks, ["rates:all", "view:all:image:home"])
+
     def test_welcome_and_help_pages(self):
         welcome = routes.welcome_text()
         self.assertIn("ᴄʀᴇᴀᴛᴇᴅ ʙʏ ᴘᴀʀꜱᴀ ᴀᴢɪᴍᴀ", welcome)
@@ -201,12 +235,27 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
 
     @patch.object(routes.api, "get_all", new_callable=AsyncMock)
     async def test_ordinary_group_chat_is_ignored(self, get_all):
-        message = FakeMessage("hello everyone")
+        message = FakeMessage("hello everyone", chat_type="group")
 
         await routes.keyword_query(message)
 
         get_all.assert_not_awaited()
         self.assertEqual(message.responses, [])
+
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock, return_value={"items": ITEMS})
+    async def test_group_price_reply_is_one_summary_with_only_view_buttons(self, _get_all):
+        message = FakeMessage("price dollar", chat_type="supergroup")
+
+        await routes.keyword_query(message)
+
+        self.assertEqual(len(message.responses), 1)
+        _, options = message.responses[0]
+        rows = options["reply_markup"].inline_keyboard
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            [button.callback_data for button in rows[0]],
+            ["view:item-usd:text", "view:item-usd:image", "view:item-usd:both"],
+        )
 
     @patch.object(routes, "language_for", return_value="en")
     @patch.object(routes, "get_image_theme", return_value="dark")
@@ -290,6 +339,20 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(exported_file.filename, "arzino-currency.csv")
         self.assertIn(b"usd", exported_file.data)
         callback.answer.assert_awaited_once()
+
+    @patch.object(routes, "language_for", return_value="en")
+    async def test_export_callback_is_blocked_in_group(self, _language_for):
+        callback = FakeCallback()
+        callback.message.chat.type = "group"
+        callback.data = "export:json:all"
+
+        await routes.export_rates_callback(callback)
+
+        callback.answer.assert_awaited_once_with(
+            localization.translate("Exports are only available in private chat.", "en"),
+            show_alert=True,
+        )
+        callback.message.answer_document.assert_not_awaited()
 
     @patch.object(routes, "language_for", return_value="en")
     @patch.object(routes, "get_image_theme", return_value="light")

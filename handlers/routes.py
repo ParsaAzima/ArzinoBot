@@ -131,6 +131,9 @@ def language_for(user) -> str:
         return "en"
     return get_user_language(user.id, user.language_code)
 
+def is_group_chat(chat) -> bool:
+    return getattr(chat, "type", None) in {"group", "supergroup"}
+
 def scope_for_items(items: list[dict]) -> str | None:
     item_ids = [str(item["id"]) for item in items if item.get("id")]
     if not item_ids:
@@ -189,6 +192,7 @@ def image_caption(items: list[dict], title: str, language: str) -> str:
 
 async def restore_rate_source(call: CallbackQuery, source_ref: str, scope: str, language: str) -> None:
     source_kind, source_id = source_ref.rsplit("-", 1)
+    compact = is_group_chat(call.message.chat)
     if not source_id.isdigit():
         raise ValueError("Invalid source message reference.")
     if source_kind == "home":
@@ -196,7 +200,7 @@ async def restore_rate_source(call: CallbackQuery, source_ref: str, scope: str, 
             chat_id=call.message.chat.id,
             text=welcome_text(language),
             parse_mode="HTML",
-            reply_markup=main_menu(language),
+            reply_markup=main_menu(language, compact=compact),
         )
     else:
         data = await api.get_all()
@@ -205,7 +209,7 @@ async def restore_rate_source(call: CallbackQuery, source_ref: str, scope: str, 
             chat_id=call.message.chat.id,
             text=rates_text(items, title, language),
             parse_mode="HTML",
-            reply_markup=rates_keyboard(language, scope),
+            reply_markup=rates_keyboard(language, scope, compact=compact),
         )
     try:
         await call.message.delete()
@@ -286,12 +290,14 @@ async def home(message: Message):
     await message.answer(
         welcome_text(language),
         parse_mode="HTML",
-        reply_markup=main_menu(language),
+        reply_markup=main_menu(language, compact=is_group_chat(message.chat)),
     )
 
 @router.message(CommandStart())
 async def start(message: Message):
-    if message.from_user and get_saved_user_language(message.from_user.id):
+    if message.from_user and (
+        get_saved_user_language(message.from_user.id) or is_group_chat(message.chat)
+    ):
         await home(message)
         return
     await message.answer(
@@ -329,7 +335,11 @@ async def settings_command(message: Message):
 @router.callback_query(F.data == "home")
 async def go_home(call: CallbackQuery):
     language = language_for(call.from_user)
-    await edit_callback_message(call, welcome_text(language), main_menu(language))
+    await edit_callback_message(
+        call,
+        welcome_text(language),
+        main_menu(language, compact=is_group_chat(call.message.chat)),
+    )
     await call.answer()
 
 @router.callback_query(F.data == "language")
@@ -371,7 +381,11 @@ async def language_selected(call: CallbackQuery):
         await call.answer(translate("Unsupported language", language_for(call.from_user)), show_alert=True)
         return
     set_user_language(call.from_user.id, language)
-    await edit_callback_message(call, welcome_text(language), main_menu(language))
+    await edit_callback_message(
+        call,
+        welcome_text(language),
+        main_menu(language, compact=is_group_chat(call.message.chat)),
+    )
     await call.answer(translate("Language updated", language))
 
 @router.callback_query(F.data.startswith("cat:"))
@@ -388,7 +402,7 @@ async def category(call: CallbackQuery):
             await edit_callback_message(
                 call,
                 rates_text(items, CATEGORIES[category_id], language),
-                rates_keyboard(language, category_id),
+                rates_keyboard(language, category_id, compact=is_group_chat(call.message.chat)),
             )
             await call.answer()
     except Exception:
@@ -403,7 +417,7 @@ async def all_rates(call: CallbackQuery):
         await edit_callback_message(
             call,
             rates_text(items, language=language),
-            rates_keyboard(language),
+            rates_keyboard(language, compact=is_group_chat(call.message.chat)),
         )
         await call.answer(translate("Rates refreshed", language) if call.data.endswith("refresh") else translate("Done", language))
     except Exception:
@@ -412,6 +426,9 @@ async def all_rates(call: CallbackQuery):
 @router.callback_query(F.data.startswith("export:"))
 async def export_rates_callback(call: CallbackQuery):
     language = language_for(call.from_user)
+    if is_group_chat(call.message.chat):
+        await call.answer(translate("Exports are only available in private chat.", language), show_alert=True)
+        return
     parts = call.data.split(":", 2)
     if len(parts) != 3 or parts[1] not in EXPORT_FORMATS:
         await call.answer(translate("Could not create export. Please try again.", language), show_alert=True)
@@ -479,7 +496,11 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
             return
 
         if mode == "text":
-            await edit_callback_message(call, rates_text(items, title, language), rates_keyboard(language, scope))
+            await edit_callback_message(
+                call,
+                rates_text(items, title, language),
+                rates_keyboard(language, scope, compact=is_group_chat(call.message.chat)),
+            )
             await call.answer()
             return
 
@@ -489,7 +510,8 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
         stage = "render market image"
         image = await market_card_renderer.get_image(items, language, title, theme)
         caption = image_caption(items, title, language) if mode == "both" else None
-        keyboard = image_mode_keyboard(scope, source_ref, language)
+        compact = is_group_chat(call.message.chat)
+        keyboard = image_mode_keyboard(scope, source_ref, language, compact=compact)
         media = InputMediaPhoto(
             media=BufferedInputFile(image, filename="arzino-market.png"),
             caption=caption,
@@ -531,9 +553,24 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
             error_text = translate("Could not create the market image. Please try again.", language)
             try:
                 if call.message.photo:
-                    await call.message.edit_caption(caption=error_text, reply_markup=image_mode_keyboard(scope, source_ref, language))
+                    await call.message.edit_caption(
+                        caption=error_text,
+                        reply_markup=image_mode_keyboard(
+                            scope,
+                            source_ref,
+                            language,
+                            compact=is_group_chat(call.message.chat),
+                        ),
+                    )
                 else:
-                    await call.message.edit_text(error_text, reply_markup=rates_keyboard(language, scope))
+                    await call.message.edit_text(
+                        error_text,
+                        reply_markup=rates_keyboard(
+                            language,
+                            scope,
+                            compact=is_group_chat(call.message.chat),
+                        ),
+                    )
             except Exception:
                 logger.exception("Could not show the market-view error.")
         else:
@@ -548,7 +585,12 @@ async def item_detail(call: CallbackQuery):
         if not item:
             await call.answer(translate("Asset not found.", language), show_alert=True)
         else:
-            await edit_callback_message(call, detail_text(item, language), price_detail_keyboard(item_id, language))
+            reply_markup = (
+                rates_keyboard(language, f"item-{item_id}", compact=True)
+                if is_group_chat(call.message.chat)
+                else price_detail_keyboard(item_id, language)
+            )
+            await edit_callback_message(call, detail_text(item, language), reply_markup)
             await call.answer()
     except Exception:
         await call.answer(translate("Could not load asset details.", language), show_alert=True)
@@ -575,9 +617,20 @@ async def search_result(message: Message, state: FSMContext):
             or query in name_of(item, language).lower()
         ]
         if not found:
-            await message.answer(translate("No matching assets found.", language), reply_markup=main_menu(language))
+            await message.answer(
+                translate("No matching assets found.", language),
+                reply_markup=main_menu(language, compact=is_group_chat(message.chat)),
+            )
             return
         found = found[:10]
+        if is_group_chat(message.chat):
+            scope = scope_for_items(found)
+            await message.answer(
+                rates_text(found, "Requested Prices", language),
+                parse_mode="HTML",
+                reply_markup=rates_keyboard(language, scope, compact=True) if scope else None,
+            )
+            return
         for item in found:
             asset_id = escape(item["id"])
             if language == "fa":
@@ -591,7 +644,10 @@ async def search_result(message: Message, state: FSMContext):
                 reply_markup=item_keyboard(item["id"], language),
             )
     except Exception:
-        await message.answer(translate("Search failed. Please try again.", language), reply_markup=main_menu(language))
+        await message.answer(
+            translate("Search failed. Please try again.", language),
+            reply_markup=main_menu(language, compact=is_group_chat(message.chat)),
+        )
 
 @router.callback_query(F.data == "convert")
 async def convert_start(call: CallbackQuery, state: FSMContext):
@@ -606,7 +662,10 @@ async def convert_asset(message: Message, state: FSMContext):
     asset = (message.text or "").strip().lower()
     item = await api.get_item(asset)
     if not item or not item.get("price"):
-        await message.answer(translate("Invalid asset ID. Start the conversion again.", language), reply_markup=main_menu(language))
+        await message.answer(
+            translate("Invalid asset ID. Start the conversion again.", language),
+            reply_markup=main_menu(language, compact=is_group_chat(message.chat)),
+        )
         await state.clear()
         return
     await state.update_data(asset=asset)
@@ -628,7 +687,7 @@ async def convert_amount(message: Message, state: FSMContext):
             f"{fa_number(amount, language)} × {fa_number(item['price'], language)}\n\n"
             f"<b>{fa_number(total, language)} {escape(unit)}</b>",
             parse_mode="HTML",
-            reply_markup=main_menu(language),
+            reply_markup=main_menu(language, compact=is_group_chat(message.chat)),
         )
     except (ValueError, TypeError, KeyError):
         await message.answer(translate("Invalid amount. Send a number only.", language))
@@ -736,7 +795,11 @@ async def keyword_query(message: Message):
             await message.reply(
                 rates_text(selected, title, language),
                 parse_mode="HTML",
-                reply_markup=rates_keyboard(language, rate_scope),
+                reply_markup=rates_keyboard(
+                    language,
+                    rate_scope,
+                    compact=is_group_chat(message.chat),
+                ),
             )
             return
 
@@ -746,7 +809,11 @@ async def keyword_query(message: Message):
             await message.reply(
                 rates_text(found, "Requested Prices", language),
                 parse_mode="HTML",
-                reply_markup=rates_keyboard(language, view_scope) if view_scope else None,
+                reply_markup=(
+                    rates_keyboard(language, view_scope, compact=is_group_chat(message.chat))
+                    if view_scope
+                    else None
+                ),
             )
         elif force_price:
             await message.reply(translate("Try: /price usd", language))

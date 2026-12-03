@@ -37,6 +37,7 @@ PERSIAN_TEXT = {
     "Export CSV": "خروجی CSV",
     "Asset": "دارایی",
     "Could not create export. Please try again.": "ساخت فایل خروجی ناموفق بود. دوباره تلاش کنید.",
+    "Exports are only available in private chat.": "خروجی فایل فقط در گفت‌وگوی خصوصی در دسترس است.",
     "Market Image": "تصویر بازار",
     "Prices are shown in Toman": "قیمت‌ها به تومان هستند",
     "Text Only": "فقط متن",

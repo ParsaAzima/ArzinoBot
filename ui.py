@@ -18,7 +18,12 @@ CATEGORY_IDS = {
 }
 
 
-def main_menu(language: str = "en") -> InlineKeyboardMarkup:
+def main_menu(language: str = "en", compact: bool = False) -> InlineKeyboardMarkup:
+    if compact:
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="primary")],
+            [InlineKeyboardButton(text=translate("Market Image", language), callback_data="view:all:image:home", style="primary")],
+        ])
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="primary")],
         [InlineKeyboardButton(text=translate("Market Image", language), callback_data="view:all:image:home", style="primary")],
@@ -43,27 +48,36 @@ def back_menu(language: str = "en") -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")]
     ])
 
-def rates_keyboard(language: str = "en", image_scope: str = "all") -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text=translate("Text Only", language), callback_data=f"view:{image_scope}:text", style="primary"),
-            InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{image_scope}:image", style="primary"),
-            InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{image_scope}:both", style="success"),
-        ],
-        export_buttons(image_scope, language),
-        [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
-    ])
+def _view_buttons(scope: str, language: str, source_message: str | None = None) -> list[InlineKeyboardButton]:
+    suffix = f":{source_message}" if source_message else ""
+    return [
+        InlineKeyboardButton(text=translate("Text Only", language), callback_data=f"view:{scope}:text{suffix}", style="primary"),
+        InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{scope}:image{suffix}", style="primary"),
+        InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{scope}:both{suffix}", style="success"),
+    ]
 
-def image_mode_keyboard(scope: str, source_message: str, language: str = "en") -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text=translate("Text Only", language), callback_data=f"view:{scope}:text:{source_message}", style="primary"),
-            InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{scope}:image:{source_message}", style="primary"),
-            InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{scope}:both:{source_message}", style="success"),
-        ],
-        export_buttons(scope, language),
-        [InlineKeyboardButton(text=translate("Back", language), callback_data=f"view:{scope}:text:{source_message}", style="primary")],
-    ])
+def rates_keyboard(language: str = "en", image_scope: str = "all", compact: bool = False) -> InlineKeyboardMarkup:
+    rows = [_view_buttons(image_scope, language)]
+    if not compact:
+        rows.extend([
+            export_buttons(image_scope, language),
+            [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
+        ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+def image_mode_keyboard(
+    scope: str,
+    source_message: str,
+    language: str = "en",
+    compact: bool = False,
+) -> InlineKeyboardMarkup:
+    rows = [_view_buttons(scope, language, source_message)]
+    if not compact:
+        rows.extend([
+            export_buttons(scope, language),
+            [InlineKeyboardButton(text=translate("Back", language), callback_data=f"view:{scope}:text:{source_message}", style="primary")],
+        ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def item_keyboard(item_id: str, language: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
