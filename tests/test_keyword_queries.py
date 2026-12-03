@@ -1,4 +1,5 @@
 import unittest
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from handlers import routes
 import localization
 from formatters import rates_text, name_of
-from ui import main_menu, back_menu, help_keyboard, item_keyboard, language_keyboard
+from ui import main_menu, back_menu, rates_keyboard, help_keyboard, item_keyboard, language_keyboard, CATEGORY_IDS
 
 
 ITEMS = [
@@ -21,6 +22,7 @@ class FakeMessage:
         self.text = text
         self.from_user = from_user
         self.responses = []
+        self.photos = []
 
     async def reply(self, text, **kwargs):
         self.responses.append((text, kwargs))
@@ -28,12 +30,25 @@ class FakeMessage:
     async def answer(self, text, **kwargs):
         self.responses.append((text, kwargs))
 
+    async def answer_photo(self, photo, **kwargs):
+        self.photos.append((photo, kwargs))
+
 
 class FakeCallback:
     def __init__(self):
-        self.message = SimpleNamespace(edit_text=AsyncMock(), answer=AsyncMock())
+        self.message = SimpleNamespace(
+            edit_text=AsyncMock(),
+            answer=AsyncMock(),
+            answer_photo=AsyncMock(),
+            message_id=100,
+            photo=None,
+            chat=SimpleNamespace(id=12),
+            delete=AsyncMock(),
+        )
         self.from_user = SimpleNamespace(id=12)
         self.answer = AsyncMock()
+        self.data = "image:currency"
+        self.bot = SimpleNamespace(edit_message_text=AsyncMock())
 
 
 class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
@@ -51,11 +66,16 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(back_menu().inline_keyboard[0][0].callback_data, "home")
         self.assertEqual(item_keyboard("usd").inline_keyboard[-1][-1].callback_data, "home")
         self.assertEqual(help_keyboard(1).inline_keyboard[-1][0].callback_data, "home")
+        self.assertEqual(
+            [button.callback_data for button in rates_keyboard("en", "currency").inline_keyboard[0]],
+            ["view:currency:text", "view:currency:image", "view:currency:both"],
+        )
 
     def test_all_inline_buttons_have_supported_styles(self):
         keyboards = (
             main_menu(),
             back_menu(),
+            rates_keyboard(),
             item_keyboard("usd"),
             help_keyboard(2),
             language_keyboard(),
@@ -65,13 +85,26 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
                 for button in row:
                     self.assertIn(button.style, {"primary", "success", "danger"})
 
-    def test_menu_uses_a_few_relevant_standard_emojis(self):
-        buttons = [button for row in main_menu().inline_keyboard for button in row]
-        labels = {button.callback_data: button.text for button in buttons}
-        self.assertIn("📊", labels["rates:all"])
-        self.assertIn("💱", labels["cat:currency"])
-        self.assertIn("🔎", labels["search"])
-        self.assertTrue(all(button.icon_custom_emoji_id is None for button in buttons))
+    def test_no_emojis_are_used_in_menus_or_asset_names(self):
+        keyboards = (
+            main_menu(),
+            back_menu(),
+            rates_keyboard(),
+            item_keyboard("usd"),
+            help_keyboard(2),
+            language_keyboard(),
+        )
+        emoji_pattern = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]")
+        for keyboard in keyboards:
+            for row in keyboard.inline_keyboard:
+                for button in row:
+                    self.assertIsNone(button.icon_custom_emoji_id)
+                    self.assertIsNone(emoji_pattern.search(button.text))
+
+        for item_ids in CATEGORY_IDS.values():
+            for item_id in item_ids:
+                for language in ("en", "fa"):
+                    self.assertIsNone(emoji_pattern.search(name_of({"id": item_id}, language)))
 
     @patch.object(routes, "get_saved_user_language", return_value=None)
     async def test_start_asks_for_language_before_welcome(self, _get_saved_language):
@@ -93,12 +126,11 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
 
     def test_persian_rate_format_and_persisted_language(self):
         rendered = rates_text(ITEMS[:1], language="fa")
-        self.assertIn("🇺🇸", rendered)
         self.assertIn("دلار آمریکا", rendered)
         self.assertIn("۴۲۰٬۰۰۰", rendered)
         self.assertIn("سازنده: پارسا عظیما", rendered)
-        self.assertTrue(name_of(ITEMS[0], "en").startswith("🇺🇸"))
-        self.assertTrue(name_of(ITEMS[0], "fa").startswith("\u200f🇺🇸"))
+        self.assertIn("قیمت‌ها به تومان هستند", rendered)
+        self.assertTrue(name_of(ITEMS[0], "fa").startswith("\u200f"))
         with TemporaryDirectory() as directory:
             path = Path(directory) / "languages.sqlite3"
             with patch.object(localization, "DATABASE_PATH", path):
@@ -111,6 +143,10 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         query = routes.normalize_query("قیمت دلار یا یورو")
         found = routes.find_assets(query, ITEMS)
         self.assertEqual([item["id"] for item in found], ["usd", "eur"])
+        self.assertEqual(routes.scope_for_items(found), "set-usd,eur")
+        selected, title = routes.snapshot_for_scope({"items": ITEMS}, "set-usd,eur", "fa")
+        self.assertEqual([item["id"] for item in selected], ["usd", "eur"])
+        self.assertEqual(title, "Requested Prices")
 
     @patch.object(routes.api, "get_all", new_callable=AsyncMock)
     async def test_persian_conversion_uses_toman_price(self, get_all):
@@ -119,7 +155,8 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
 
         await routes.keyword_query(message)
 
-        self.assertIn("4,200,000", message.responses[0][0])
+        self.assertTrue(any("4,200,000" in response[0] for response in message.responses))
+        self.assertEqual(len(message.photos), 0)
 
     @patch.object(routes.api, "get_all", new_callable=AsyncMock)
     async def test_ordinary_group_chat_is_ignored(self, get_all):
@@ -129,6 +166,54 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
 
         get_all.assert_not_awaited()
         self.assertEqual(message.responses, [])
+
+    @patch.object(routes, "language_for", return_value="en")
+    @patch.object(routes.market_card_renderer, "get_image", new_callable=AsyncMock, return_value=b"png")
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock)
+    async def test_market_view_sends_cached_image_without_a_second_text_message(self, get_all, get_image, _language_for):
+        get_all.return_value = {
+            "items": [
+                {"id": "usd", "price": 420000, "unit": "IRT", "change_pct": 1.2},
+                {"id": "btc", "price": 65000, "unit": "USD", "change_pct": -0.5},
+            ]
+        }
+        callback = FakeCallback()
+        callback.data = "view:currency:image"
+
+        await routes.market_view_callback(callback)
+
+        get_image.assert_awaited_once_with(get_all.return_value["items"][:1], "en", "Currencies")
+        callback.message.answer_photo.assert_awaited_once()
+        self.assertEqual(callback.message.answer_photo.await_args.kwargs["reply_markup"].inline_keyboard[-1][0].callback_data,
+                         "view:currency:text:rates-100")
+        callback.message.edit_text.assert_awaited_once()
+        callback.message.answer.assert_not_awaited()
+
+    @patch.object(routes, "language_for", return_value="en")
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock)
+    async def test_text_mode_edits_the_current_message(self, get_all, _language_for):
+        get_all.return_value = {"items": ITEMS}
+        callback = FakeCallback()
+        callback.data = "view:currency:text"
+
+        await routes.market_view_callback(callback)
+
+        self.assertIn(localization.translate("Prices are shown in Toman", "en"), callback.message.edit_text.await_args.args[0])
+        callback.message.answer_photo.assert_not_awaited()
+        callback.message.answer.assert_not_awaited()
+
+    @patch.object(routes, "language_for", return_value="en")
+    async def test_back_from_photo_removes_it_and_restores_home_in_place(self, _language_for):
+        callback = FakeCallback()
+        callback.message.photo = [object()]
+        callback.data = "view:all:text:home-77"
+
+        await routes.market_view_callback(callback)
+
+        callback.message.delete.assert_awaited_once()
+        callback.bot.edit_message_text.assert_awaited_once()
+        self.assertEqual(callback.bot.edit_message_text.await_args.kwargs["message_id"], 77)
+        callback.message.answer.assert_not_awaited()
 
 
 if __name__ == "__main__":

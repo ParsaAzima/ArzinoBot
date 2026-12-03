@@ -1,15 +1,32 @@
 from aiogram import Router, F
 from aiogram.filters import CommandStart, Command
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InputMediaPhoto,
+    InlineKeyboardMarkup,
+    Message,
+)
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from html import escape
 import logging
 import re
 from api import api
-from ui import main_menu, back_menu, CATEGORY_IDS, CATEGORIES, item_keyboard, help_keyboard, language_keyboard
+from ui import (
+    CATEGORIES,
+    CATEGORY_IDS,
+    back_menu,
+    help_keyboard,
+    image_mode_keyboard,
+    item_keyboard,
+    language_keyboard,
+    main_menu,
+    rates_keyboard,
+)
 from formatters import rates_text, detail_text, name_of, price_text, fa_number, change_text
 from localization import get_user_language, get_saved_user_language, set_user_language, translate
+from market_card import market_card_renderer
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -104,6 +121,81 @@ def language_for(user) -> str:
         return "en"
     return get_user_language(user.id, user.language_code)
 
+def scope_for_items(items: list[dict]) -> str | None:
+    item_ids = [str(item["id"]) for item in items if item.get("id")]
+    if not item_ids:
+        return None
+    if len(item_ids) == 1:
+        return f"item-{item_ids[0]}"
+    item_id_set = set(item_ids)
+    for scope, category_ids in CATEGORY_IDS.items():
+        if item_id_set == set(category_ids):
+            return scope
+    scope = f"set-{','.join(item_ids)}"
+    return scope if len(f"view:{scope}:both".encode("utf-8")) <= 64 else None
+
+def snapshot_for_scope(data: dict, scope: str, language: str) -> tuple[list[dict], str]:
+    if scope == "all":
+        return (
+            [item for item in data["items"] if item.get("price") is not None and item.get("unit") == "IRT"][:30],
+            "Market Image",
+        )
+    if scope not in CATEGORY_IDS:
+        if scope.startswith("item-"):
+            item_id = scope.removeprefix("item-")
+            item = next((entry for entry in data["items"] if entry.get("id") == item_id), None)
+            if item is not None and item.get("price") is not None:
+                return [item], name_of(item, language)
+        if scope.startswith("set-"):
+            item_ids = set(scope.removeprefix("set-").split(","))
+            items = [
+                item for item in data["items"]
+                if item.get("id") in item_ids and item.get("price") is not None
+            ]
+            return items, "Requested Prices"
+        raise ValueError(f"Unknown market scope: {scope}")
+    wanted = set(CATEGORY_IDS[scope])
+    return (
+        [item for item in data["items"] if item.get("id") in wanted and item.get("price") is not None],
+        CATEGORIES[scope],
+    )
+
+def image_caption(items: list[dict], title: str, language: str) -> str:
+    sections = rates_text(items, title, language).split("\n\n")
+    if len("\n\n".join(sections)) <= 1024:
+        return "\n\n".join(sections)
+    creator = sections[-1]
+    included = [sections[0]]
+    for section in sections[1:-1]:
+        candidate = "\n\n".join([*included, section, "…", creator])
+        if len(candidate) > 1024:
+            break
+        included.append(section)
+    return "\n\n".join([*included, "…", creator])
+
+async def restore_rate_source(call: CallbackQuery, source_ref: str, scope: str, language: str) -> None:
+    source_kind, source_id = source_ref.rsplit("-", 1)
+    if not source_id.isdigit():
+        raise ValueError("Invalid source message reference.")
+    if source_kind == "home":
+        await call.bot.edit_message_text(
+            chat_id=call.message.chat.id,
+            message_id=int(source_id),
+            text=welcome_text(language),
+            parse_mode="HTML",
+            reply_markup=main_menu(language),
+        )
+        return
+    data = await api.get_all()
+    items, title = snapshot_for_scope(data, scope, language)
+    await call.bot.edit_message_text(
+        chat_id=call.message.chat.id,
+        message_id=int(source_id),
+        text=rates_text(items, title, language),
+        parse_mode="HTML",
+        reply_markup=rates_keyboard(language, scope),
+    )
+
 
 async def edit_callback_message(
     call: CallbackQuery,
@@ -111,7 +203,6 @@ async def edit_callback_message(
     reply_markup: InlineKeyboardMarkup,
 ) -> None:
     await call.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
-
 
 def welcome_text(language: str = "en") -> str:
     return ("\u200f" if language == "fa" else "") + (
@@ -233,7 +324,7 @@ async def category(call: CallbackQuery):
             await edit_callback_message(
                 call,
                 rates_text(items, CATEGORIES[category_id], language),
-                back_menu(language),
+                rates_keyboard(language, category_id),
             )
             await call.answer()
     except Exception:
@@ -248,11 +339,93 @@ async def all_rates(call: CallbackQuery):
         await edit_callback_message(
             call,
             rates_text(items, language=language),
-            back_menu(language),
+            rates_keyboard(language),
         )
         await call.answer(translate("Rates refreshed", language) if call.data.endswith("refresh") else translate("Done", language))
     except Exception:
         await call.answer(translate("Could not connect to the rates service.", language), show_alert=True)
+
+@router.callback_query(F.data.startswith("image:"))
+async def market_image(call: CallbackQuery):
+    scope = call.data.split(":", 1)[1]
+    source_kind = "home" if scope == "all" else "rates"
+    await show_market_view(call, scope, "image", f"{source_kind}-{call.message.message_id}")
+
+@router.callback_query(F.data.startswith("view:"))
+async def market_view_callback(call: CallbackQuery):
+    parts = call.data.split(":")
+    if len(parts) not in {3, 4}:
+        await call.answer(translate("No data is currently available.", language_for(call.from_user)), show_alert=True)
+        return
+    source_ref = (
+        f"home-{call.message.message_id}"
+        if len(parts) == 4 and parts[3] == "home"
+        else parts[3] if len(parts) == 4 else f"rates-{call.message.message_id}"
+    )
+    await show_market_view(call, parts[1], parts[2], source_ref)
+
+async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_ref: str):
+    language = language_for(call.from_user)
+    if mode not in {"text", "image", "both"}:
+        await call.answer(translate("No data is currently available.", language), show_alert=True)
+        return
+
+    callback_answered = False
+    try:
+        if call.message.photo and mode == "text":
+            await call.answer()
+            callback_answered = True
+            await call.message.delete()
+            await restore_rate_source(call, source_ref, scope, language)
+            return
+
+        data = await api.get_all()
+        items, title = snapshot_for_scope(data, scope, language)
+        if not items:
+            await call.answer(translate("No rates are currently available.", language), show_alert=True)
+            return
+
+        if mode == "text":
+            await edit_callback_message(call, rates_text(items, title, language), rates_keyboard(language, scope))
+            await call.answer()
+            return
+
+        await call.answer()
+        callback_answered = True
+        image = await market_card_renderer.get_image(items, language, title)
+        caption = image_caption(items, title, language) if mode == "both" else None
+        keyboard = image_mode_keyboard(scope, source_ref, language)
+        media = InputMediaPhoto(
+            media=BufferedInputFile(image, filename="arzino-market.png"),
+            caption=caption,
+            parse_mode="HTML" if caption else None,
+        )
+        if call.message.photo:
+            await call.message.edit_media(media=media, reply_markup=keyboard)
+        else:
+            await call.message.answer_photo(
+                photo=BufferedInputFile(image, filename="arzino-market.png"),
+                caption=caption,
+                parse_mode="HTML" if caption else None,
+                reply_markup=keyboard,
+            )
+            try:
+                await call.message.edit_text(translate("Image preview", language))
+            except Exception:
+                logger.exception("Could not replace the source message with an image preview label.")
+    except Exception:
+        logger.exception("Could not update the market view.")
+        if callback_answered:
+            error_text = translate("Could not create the market image. Please try again.", language)
+            try:
+                if call.message.photo:
+                    await call.message.edit_caption(caption=error_text, reply_markup=image_mode_keyboard(scope, source_ref, language))
+                else:
+                    await call.message.edit_text(error_text, reply_markup=rates_keyboard(language, scope))
+            except Exception:
+                logger.exception("Could not show the market-view error.")
+        else:
+            await call.answer(translate("Could not load rates. Please try again.", language), show_alert=True)
 
 @router.callback_query(F.data.startswith("item:"))
 async def item_detail(call: CallbackQuery):
@@ -292,7 +465,8 @@ async def search_result(message: Message, state: FSMContext):
         if not found:
             await message.answer(translate("No matching assets found.", language), reply_markup=main_menu(language))
             return
-        for item in found[:10]:
+        found = found[:10]
+        for item in found:
             asset_id = escape(item["id"])
             if language == "fa":
                 asset_id = f"\u2066{asset_id}\u2069"
@@ -447,12 +621,21 @@ async def keyword_query(message: Message):
             if not selected:
                 await message.reply(translate("No rates are currently available.", language))
                 return
-            await message.reply(rates_text(selected, title, language), parse_mode="HTML")
+            await message.reply(
+                rates_text(selected, title, language),
+                parse_mode="HTML",
+                reply_markup=rates_keyboard(language, rate_scope),
+            )
             return
 
         found = find_assets(query, items)
         if found:
-            await message.reply(rates_text(found, "Requested Prices", language), parse_mode="HTML")
+            view_scope = scope_for_items(found)
+            await message.reply(
+                rates_text(found, "Requested Prices", language),
+                parse_mode="HTML",
+                reply_markup=rates_keyboard(language, view_scope) if view_scope else None,
+            )
         elif force_price:
             await message.reply(translate("Try: /price usd", language))
     except Exception:

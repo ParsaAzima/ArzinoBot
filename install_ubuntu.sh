@@ -6,6 +6,7 @@ ENV_FILE="$PROJECT_DIR/.env"
 SERVICE_NAME="arzino-bot"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 DATA_DIR="/var/lib/${SERVICE_NAME}"
+BROWSER_DIR="$PROJECT_DIR/.playwright"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Run this installer with sudo: sudo bash install_ubuntu.sh" >&2
@@ -68,6 +69,9 @@ if [[ -d "$PROJECT_DIR/.venv" ]]; then
 fi
 as_service_user "$PROJECT_DIR/.venv/bin/python" -m pip install --upgrade pip
 as_service_user "$PROJECT_DIR/.venv/bin/python" -m pip install -r "$PROJECT_DIR/requirements.txt"
+DEBIAN_FRONTEND=noninteractive "$PROJECT_DIR/.venv/bin/python" -m playwright install-deps chromium
+install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 750 "$BROWSER_DIR"
+as_service_user env PLAYWRIGHT_BROWSERS_PATH="$BROWSER_DIR" "$PROJECT_DIR/.venv/bin/python" -m playwright install chromium
 
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
@@ -82,6 +86,7 @@ Group=$SERVICE_GROUP
 WorkingDirectory="$PROJECT_DIR"
 EnvironmentFile="$ENV_FILE"
 Environment=PYTHONUNBUFFERED=1
+Environment=PLAYWRIGHT_BROWSERS_PATH=$BROWSER_DIR
 ExecStart="$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/main.py"
 Restart=on-failure
 RestartSec=5

@@ -2,6 +2,9 @@
 .env.*
 !.env.example
 .venv/
+/.playwright/
+/dana/
+/market_images/
 __pycache__/
 *.py[cod]
 *.sqlite3

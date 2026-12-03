@@ -18,26 +18,6 @@ EN_NAMES = {
     "rub": "Russian Ruble", "afn": "Afghan Afghani", "azn": "Azerbaijani Manat",
 }
 
-CURRENCY_FLAGS = {
-    "usd": "🇺🇸",
-    "eur": "🇪🇺",
-    "gbp": "🇬🇧",
-    "aed": "🇦🇪",
-    "try": "🇹🇷",
-    "cny": "🇨🇳",
-    "chf": "🇨🇭",
-    "jpy": "🇯🇵",
-    "cad": "🇨🇦",
-    "aud": "🇦🇺",
-    "rub": "🇷🇺",
-    "afn": "🇦🇫",
-    "azn": "🇦🇿",
-    "inr": "🇮🇳",
-    "pkr": "🇵🇰",
-    "amd": "🇦🇲",
-}
-
-
 def fa_number(value, language: str = "en") -> str:
     if value is None:
         return "—"
@@ -52,18 +32,14 @@ def fa_number(value, language: str = "en") -> str:
 
 def name_of(item: dict, language: str = "en") -> str:
     item_id = item.get("id", "Unknown")
-    flag = CURRENCY_FLAGS.get(item_id)
     if language == "fa":
         name = (
             (item.get("name") or {}).get("fa")
             or translate(EN_NAMES.get(item_id) or (item.get("name") or {}).get("en") or item_id, "fa")
         )
-        if flag:
-            return f"{RIGHT_TO_LEFT_MARK}{flag} {name.removeprefix(RIGHT_TO_LEFT_MARK)}"
         return name if name.startswith(RIGHT_TO_LEFT_MARK) else f"{RIGHT_TO_LEFT_MARK}{name}"
     name = EN_NAMES.get(item_id) or (item.get("name") or {}).get("en") or item_id
-    localized_name = translate(str(name), language)
-    return f"{flag} {localized_name}" if flag else localized_name
+    return translate(str(name), language)
 
 
 def price_text(item: dict, language: str = "en") -> str:
@@ -91,6 +67,7 @@ def change_text(value, language: str = "en") -> str:
 
 def rates_text(items: list[dict], title: str = "Market Rates", language: str = "en") -> str:
     lines = [f"<b>ᴀʀᴢɪɴᴏ  ·  {escape(translate(title, language))}</b>"]
+    lines.append(f"<i>{translate('Prices are shown in Toman', language)}</i>")
     for item in items:
         lines.append(
             f"<b>{escape(name_of(item, language))}</b>\n"

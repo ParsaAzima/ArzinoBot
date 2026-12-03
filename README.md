@@ -6,13 +6,14 @@ Arzino is a bilingual English/Persian Telegram bot for currency, gold, coin, cry
 
 - Inline menus for asset categories
 - Colored inline buttons using Telegram Bot API button styles
-- A small set of standard emoji icons on relevant actions
 - Readable text-based price lists (no tables or custom emoji)
 - Search by English asset name or ID
 - English and Persian keyword requests in private chats and groups
 - Per-user language selection, stored in SQLite across restarts
 - Price lookups, currency lists, and conversions to toman
 - Price details, daily changes, and amount conversion
+- Generate and send a clean, bilingual market-price image
+- Pre-render and cache images for market sections after each rate refresh
 - Background rate refresh with cached responses
 
 ## Setup
@@ -35,6 +36,7 @@ sudo journalctl -u arzino-bot -f
 ```
 
 The service starts on boot and restarts after failures. The installer stores language preferences under `/var/lib/arzino-bot/`.
+It also installs Chromium and its system dependencies for market-image rendering.
 
 ### Windows
 
@@ -42,6 +44,7 @@ The service starts on boot and restarts after failures. The installer stores lan
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python -m playwright install chromium
 ```
 
 Copy `.env.example` to `.env` and set your Telegram bot token:
@@ -60,6 +63,8 @@ Run the bot:
 ```powershell
 python main.py
 ```
+
+Rate lists offer text, image, and combined views. Images for every non-empty market section and both languages are pre-rendered after each API refresh and saved under `market_images/` for fast reuse. The image layout uses larger prices and a two-column grid for mobile readability. English views clearly state that prices are shown in Toman. The Dana font is optional: place licensed `dana-regular.woff2`, `dana-medium.woff2`, and `dana-bold.woff2` files in `dana/woff2/`; otherwise the renderer uses system fonts. Font files and generated images are excluded from Git.
 
 ## Group keyword requests
 

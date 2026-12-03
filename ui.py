@@ -18,20 +18,16 @@ CATEGORY_IDS = {
 }
 
 
-def button_text(label: str, language: str, icon: str | None = None) -> str:
-    translated = translate(label, language)
-    return f"{icon} {translated}" if icon else translated
-
-
 def main_menu(language: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=button_text("Live Rates", language, "📊"), callback_data="rates:all", style="primary")],
-        [InlineKeyboardButton(text=button_text(CATEGORIES["currency"], language, "💱"), callback_data="cat:currency", style="success"), InlineKeyboardButton(text=button_text(CATEGORIES["gold"], language, "🪙"), callback_data="cat:gold", style="success")],
+        [InlineKeyboardButton(text=translate("Live Rates", language), callback_data="rates:all", style="primary")],
+        [InlineKeyboardButton(text=translate("Market Image", language), callback_data="view:all:image:home", style="primary")],
+        [InlineKeyboardButton(text=translate(CATEGORIES["currency"], language), callback_data="cat:currency", style="success"), InlineKeyboardButton(text=translate(CATEGORIES["gold"], language), callback_data="cat:gold", style="success")],
         [InlineKeyboardButton(text=translate(CATEGORIES["coin"], language), callback_data="cat:coin", style="success"), InlineKeyboardButton(text=translate(CATEGORIES["crypto"], language), callback_data="cat:crypto", style="success")],
-        [InlineKeyboardButton(text=button_text(CATEGORIES["oil"], language, "🛢️"), callback_data="cat:oil", style="success"), InlineKeyboardButton(text=button_text("Search", language, "🔎"), callback_data="search", style="primary")],
-        [InlineKeyboardButton(text=button_text("Convert", language, "🔄"), callback_data="convert", style="primary"), InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="primary")],
+        [InlineKeyboardButton(text=translate(CATEGORIES["oil"], language), callback_data="cat:oil", style="success"), InlineKeyboardButton(text=translate("Search", language), callback_data="search", style="primary")],
+        [InlineKeyboardButton(text=translate("Convert", language), callback_data="convert", style="primary"), InlineKeyboardButton(text=translate("Help", language), callback_data="help", style="primary")],
         [InlineKeyboardButton(text=translate("Refresh Rates", language), callback_data="rates:refresh", style="success")],
-        [InlineKeyboardButton(text=button_text("Language", language, "🌐"), callback_data="language", style="primary")],
+        [InlineKeyboardButton(text=translate("Language", language), callback_data="language", style="primary")],
     ])
 
 def back_menu(language: str = "en") -> InlineKeyboardMarkup:
@@ -39,8 +35,33 @@ def back_menu(language: str = "en") -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")]
     ])
 
+def rates_keyboard(language: str = "en", image_scope: str = "all") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=translate("Text Only", language), callback_data=f"view:{image_scope}:text", style="primary"),
+            InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{image_scope}:image", style="primary"),
+            InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{image_scope}:both", style="success"),
+        ],
+        [InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
+    ])
+
+def image_mode_keyboard(scope: str, source_message: str, language: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=translate("Text Only", language), callback_data=f"view:{scope}:text:{source_message}", style="primary"),
+            InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:{scope}:image:{source_message}", style="primary"),
+            InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:{scope}:both:{source_message}", style="success"),
+        ],
+        [InlineKeyboardButton(text=translate("Back", language), callback_data=f"view:{scope}:text:{source_message}", style="primary")],
+    ])
+
 def item_keyboard(item_id: str, language: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=translate("Text Only", language), callback_data=f"view:item-{item_id}:text", style="primary"),
+            InlineKeyboardButton(text=translate("Image Only", language), callback_data=f"view:item-{item_id}:image", style="primary"),
+            InlineKeyboardButton(text=translate("Image + Text", language), callback_data=f"view:item-{item_id}:both", style="success"),
+        ],
         [InlineKeyboardButton(text=translate("View Details", language), callback_data=f"item:{item_id}", style="primary")],
         [InlineKeyboardButton(text=translate("Back to Rates", language), callback_data="rates:all", style="primary"), InlineKeyboardButton(text=translate("Back", language), callback_data="home", style="primary")],
     ])
