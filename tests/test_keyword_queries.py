@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from handlers import routes
 import localization
-from formatters import rates_text
+from formatters import rates_text, name_of
 from ui import main_menu, back_menu, help_keyboard, item_keyboard, language_keyboard
 
 
@@ -93,9 +93,12 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
 
     def test_persian_rate_format_and_persisted_language(self):
         rendered = rates_text(ITEMS[:1], language="fa")
+        self.assertIn("🇺🇸", rendered)
         self.assertIn("دلار آمریکا", rendered)
         self.assertIn("۴۲۰٬۰۰۰", rendered)
         self.assertIn("سازنده: پارسا عظیما", rendered)
+        self.assertTrue(name_of(ITEMS[0], "en").startswith("🇺🇸"))
+        self.assertTrue(name_of(ITEMS[0], "fa").startswith("\u200f🇺🇸"))
         with TemporaryDirectory() as directory:
             path = Path(directory) / "languages.sqlite3"
             with patch.object(localization, "DATABASE_PATH", path):

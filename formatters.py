@@ -3,6 +3,7 @@ from localization import translate
 
 
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+RIGHT_TO_LEFT_MARK = "\u200f"
 
 EN_NAMES = {
     "usd": "US Dollar", "usdt": "Tether", "eur": "Euro", "gbp": "British Pound",
@@ -15,6 +16,25 @@ EN_NAMES = {
     "wti": "WTI Oil", "xau": "Gold", "xag": "Silver", "chf": "Swiss Franc",
     "jpy": "Japanese Yen", "cad": "Canadian Dollar", "aud": "Australian Dollar",
     "rub": "Russian Ruble", "afn": "Afghan Afghani", "azn": "Azerbaijani Manat",
+}
+
+CURRENCY_FLAGS = {
+    "usd": "🇺🇸",
+    "eur": "🇪🇺",
+    "gbp": "🇬🇧",
+    "aed": "🇦🇪",
+    "try": "🇹🇷",
+    "cny": "🇨🇳",
+    "chf": "🇨🇭",
+    "jpy": "🇯🇵",
+    "cad": "🇨🇦",
+    "aud": "🇦🇺",
+    "rub": "🇷🇺",
+    "afn": "🇦🇫",
+    "azn": "🇦🇿",
+    "inr": "🇮🇳",
+    "pkr": "🇵🇰",
+    "amd": "🇦🇲",
 }
 
 
@@ -32,14 +52,18 @@ def fa_number(value, language: str = "en") -> str:
 
 def name_of(item: dict, language: str = "en") -> str:
     item_id = item.get("id", "Unknown")
+    flag = CURRENCY_FLAGS.get(item_id)
     if language == "fa":
         name = (
             (item.get("name") or {}).get("fa")
             or translate(EN_NAMES.get(item_id) or (item.get("name") or {}).get("en") or item_id, "fa")
         )
-        return name if name.startswith("\u200f") else f"\u200f{name}"
+        if flag:
+            return f"{RIGHT_TO_LEFT_MARK}{flag} {name.removeprefix(RIGHT_TO_LEFT_MARK)}"
+        return name if name.startswith(RIGHT_TO_LEFT_MARK) else f"{RIGHT_TO_LEFT_MARK}{name}"
     name = EN_NAMES.get(item_id) or (item.get("name") or {}).get("en") or item_id
-    return translate(str(name), language)
+    localized_name = translate(str(name), language)
+    return f"{flag} {localized_name}" if flag else localized_name
 
 
 def price_text(item: dict, language: str = "en") -> str:
