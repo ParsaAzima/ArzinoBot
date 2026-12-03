@@ -1,4 +1,5 @@
 from aiogram import Router, F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     BufferedInputFile,
@@ -222,7 +223,11 @@ async def edit_callback_message(
     text: str,
     reply_markup: InlineKeyboardMarkup,
 ) -> None:
-    await call.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
+    try:
+        await call.message.edit_text(text, parse_mode="HTML", reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 def welcome_text(language: str = "en") -> str:
     return ("\u200f" if language == "fa" else "") + (
@@ -459,6 +464,7 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
         return
 
     callback_answered = False
+    stage = "load rates"
     try:
         if call.message.photo and mode == "text":
             await call.answer()
@@ -480,6 +486,7 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
         await call.answer()
         callback_answered = True
         theme = get_image_theme(call.from_user.id)
+        stage = "render market image"
         image = await market_card_renderer.get_image(items, language, title, theme)
         caption = image_caption(items, title, language) if mode == "both" else None
         keyboard = image_mode_keyboard(scope, source_ref, language)
@@ -488,6 +495,7 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
             caption=caption,
             parse_mode="HTML" if caption else None,
         )
+        stage = "send market image"
         if call.message.photo:
             await call.message.edit_media(media=media, reply_markup=keyboard)
         else:
@@ -497,6 +505,7 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
                 parse_mode="HTML" if caption else None,
                 reply_markup=keyboard,
             )
+            stage = "remove source message"
             try:
                 await call.message.delete()
             except Exception:
@@ -506,8 +515,18 @@ async def show_market_view(call: CallbackQuery, scope: str, mode: str, source_re
                 except Exception:
                     logger.exception("Could not remove the market image after failing to delete its source text.")
                 raise
-    except Exception:
-        logger.exception("Could not update the market view.")
+    except Exception as exc:
+        if isinstance(exc, TelegramBadRequest) and "message is not modified" in str(exc).lower():
+            if not callback_answered:
+                await call.answer()
+            return
+
+        logger.exception(
+            "Could not %s (scope=%s, mode=%s).",
+            stage,
+            scope,
+            mode,
+        )
         if callback_answered:
             error_text = translate("Could not create the market image. Please try again.", language)
             try:

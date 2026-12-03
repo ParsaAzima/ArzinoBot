@@ -5,6 +5,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import SendPhoto
+
 from handlers import routes
 import localization
 from formatters import rates_text, name_of
@@ -38,6 +41,8 @@ class FakeCallback:
     def __init__(self):
         self.message = SimpleNamespace(
             edit_text=AsyncMock(),
+            edit_media=AsyncMock(),
+            edit_caption=AsyncMock(),
             answer=AsyncMock(),
             answer_photo=AsyncMock(),
             answer_document=AsyncMock(),
@@ -285,6 +290,30 @@ class KeywordQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(exported_file.filename, "arzino-currency.csv")
         self.assertIn(b"usd", exported_file.data)
         callback.answer.assert_awaited_once()
+
+    @patch.object(routes, "language_for", return_value="en")
+    @patch.object(routes, "get_image_theme", return_value="light")
+    @patch.object(routes.market_card_renderer, "get_image", new_callable=AsyncMock, return_value=b"png")
+    @patch.object(routes.api, "get_all", new_callable=AsyncMock, return_value={"items": ITEMS})
+    async def test_unchanged_photo_is_not_reported_as_image_creation_failure(
+        self,
+        _get_all,
+        _get_image,
+        _get_theme,
+        _language_for,
+    ):
+        callback = FakeCallback()
+        callback.message.photo = [object()]
+        callback.data = "view:currency:image"
+        callback.message.edit_media.side_effect = TelegramBadRequest(
+            method=SendPhoto(chat_id=12, photo="file-id"),
+            message="message is not modified",
+        )
+
+        await routes.market_view_callback(callback)
+
+        callback.answer.assert_awaited_once()
+        callback.message.edit_caption.assert_not_awaited()
 
 
 if __name__ == "__main__":
